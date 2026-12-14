@@ -45,9 +45,20 @@ nav button{flex:1;background:none;font-size:13px;padding:8px;position:relative}n
 @keyframes w{50%{height:22px}}
 label{display:block;margin-top:10px}
 header{border-bottom:3px solid var(--rd);margin-bottom:10px}nav{border-top:2px solid var(--pr)}
+#splash{position:fixed;inset:0;z-index:100;background:#0d0d0d;display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity .6s}
+#splash.out{opacity:0;pointer-events:none}
+#splash img{width:140px;height:140px;border-radius:30px;animation:tkspin 1.4s cubic-bezier(.5,0,.2,1) infinite;box-shadow:0 0 40px #c99a0655}
+#splash p{color:#c99a06;margin:22px 0 0;font:600 14px system-ui,sans-serif;letter-spacing:.08em}
+@keyframes tkspin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#splash img{animation:none}}
 </style>
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
 </head>
 <body>
+<div id="splash"><img src="icon-192.png" alt="Translet Kinois"><p>Chargement…</p></div>
+<script>setTimeout(function(){var s=document.getElementById("splash");if(!s)return;s.classList.add("out");setTimeout(function(){s.remove()},650)},2800)</script>
 <div id="app">
 <header><h1>Translet <span>Kinois</span></h1><span class="mu" id="who">Mode invité</span></header>
 
@@ -80,7 +91,7 @@ header{border-bottom:3px solid var(--rd);margin-bottom:10px}nav{border-top:2px s
  <!-- D. Salle de chat -->
  <div id="room" class="hide">
   <div class="card">
-   <div class="row"><button id="back">←</button><span id="rav"></span><div style="flex:1"><b id="peer"></b><div class="mu" id="peerl"></div></div></div>
+   <div class="row"><button id="back">←</button><span id="rav"></span><div style="flex:1"><b id="peer"></b><div class="mu" id="peerl"></div></div><button id="callbtn" aria-label="Appeler">📞</button></div>
    <div class="msgs" id="msgs" style="margin-top:10px"></div>
    <div class="mu" style="margin-top:6px">↩ Touchez un message pour y répondre.</div>
    <div class="row rb hide" id="recbar"><span style="color:var(--rd)">●</span><b id="tm">0:00</b><div class="wave"><i></i><i></i><i></i><i></i><i></i></div><span style="flex:1"></span><button id="rcx">✕ Annuler</button><button class="p" id="rok">➤ Envoyer</button></div>
@@ -119,13 +130,22 @@ header{border-bottom:3px solid var(--rd);margin-bottom:10px}nav{border-top:2px s
   <p class="mu">Les messages vocaux sont limités à 45 secondes. La reconnaissance vocale et la synthèse dépendent du navigateur (surtout français, anglais, kiswahili) ; pour le lingala et le kikongo, tapez le texte de votre vocal.</p>
  </div>
  <div class="card"><b>Signaler un problème</b><textarea id="bugtxt" maxlength="1000" placeholder="Décrivez le bug rencontré…" style="margin-top:8px"></textarea><button class="p" id="bugbtn" style="width:100%;margin-top:8px">Envoyer le signalement</button><div class="mu" id="bugst"></div></div>
- <div class="card"><b>Notifications</b><p class="mu">Recevez une alerte quand un contact vous écrit (message traduit dans votre langue).</p><button class="p" id="notifbtn" style="width:100%">Activer les notifications</button><div class="mu" id="notifst"></div></div>
+ <div class="card"><b>Notifications</b><p class="mu">Recevez une alerte quand un contact vous écrit (message traduit dans votre langue).</p><button class="p" id="notifbtn" style="width:100%">Activer les notifications</button><div class="mu" id="notifst"></div>
+ <b style="display:block;margin-top:14px">Quand je suis hors ligne</b>
+ <p class="mu">Recevoir une alerte (sans le contenu du message) quand quelqu’un m’écrit ou m’appelle :</p>
+ <label><input type="checkbox" id="ne"> Par e-mail</label>
+ <label><input type="checkbox" id="ns"> Par SMS, au numéro de mon profil</label>
+ <div class="mu" id="nst"></div></div>
  <div class="card"><b>Compte</b><p class="mu">Connecté avec Supabase.</p><button id="out2" style="width:100%;margin-bottom:8px">Se déconnecter</button>
   <button id="del" class="hide" style="width:100%">Supprimer mon compte</button></div>
 </section>
 </div>
 
 <div id="toast" class="card hide" style="position:fixed;top:calc(8px + env(safe-area-inset-top,0px));left:12px;right:12px;z-index:40;cursor:pointer;box-shadow:0 4px 16px #0004"></div>
+<div id="callui" class="hide" style="position:fixed;inset:0;z-index:60;background:#000e;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#fff">
+ <div style="font-size:54px">📞</div><b id="calln" style="font-size:22px"></b><div id="calls" style="color:#ccc"></div>
+ <div class="row"><button class="p" id="callacc">✔ Répondre</button><button id="callend" style="background:var(--rd);color:#fff">✖ Raccrocher</button></div>
+ <audio id="raudio" autoplay></audio></div>
 <nav>
  <button data-t="tr" class="a">🌐<br>Traduire</button>
  <button data-t="ms">💬<br>Chats <span class="badge hide" id="nb"></span></button>
@@ -348,14 +368,14 @@ async function loadProfile(){
   if(s.exists){prof=s.data();$("pseudo").value=prof.pseudo;$("dname").value=prof.dname||"";$("plang").value=prof.lang;$("src").value=prof.lang;
    $("who").textContent="@"+prof.pseudo;$("del").classList.remove("hide");$("ptitle").textContent="Mon profil";}
  }catch(e){}
- paintPav();showGuest();
- if(prof){watch();startPing()}
+ paintPav();showGuest();loadPriv();
+ if(prof){watch();startPing();initCalls()}
 }
 $("save").onclick=async()=>{
  const p=$("pseudo").value.trim();if(!db||!uid){$("pfs").textContent="Connexion à Claude requise pour créer un compte.";return}
  if(p.length<2){$("pfs").textContent="Pseudo trop court.";return}
  try{const ph=await hashPh($("phone").value);ls("tk_phone",$("phone").value);await db.collection("profiles").doc(uid).set({phash:ph||(prof&&prof.phash)||"",pseudo:p,dname:$("dname").value.trim(),lang:$("plang").value,photo:photoData||(prof&&prof.photo)||"",seen:Date.now()});
-  $("pfs").textContent="Profil enregistré.";await loadProfile()}catch(e){$("pfs").textContent="Enregistrement impossible."}
+  $("pfs").textContent="Profil enregistré.";savePriv();await loadProfile()}catch(e){$("pfs").textContent="Enregistrement impossible."}
 };
 $("del").onclick=async()=>{
  if($("del").dataset.c!=="1"){$("del").dataset.c="1";$("del").textContent="Confirmer la suppression";return}
@@ -454,13 +474,13 @@ async function sendMsg(text,voice,audio,dur,x){
  if((!text.trim()&&!x)||!peer)return;
  const sl=$("sl").value,tl=$("tl").value==="auto"?(peer.lang||"fr"):$("tl").value;
  const m={from:uid,text:text.trim(),lang:sl,source_lang:sl,target_lang:tl,translated:text.trim(),voice:!!voice,ts:Date.now()};if(audio){m.audio=audio;m.dur=dur;m.hasAudio=true}if(x)Object.assign(m,x);if(replyTo){m.replyTo=replyTo;replyTo=null;$("rbar").classList.add("hide")}
- const pm={...m,pending:true,id:"p"+m.ts};pend.push(pm);drawMsgs();
+ const pm={...m,pending:true,id:"p"+m.ts};pend.push(pm);drawMsgs();const toId=peer.id;
  try{
   if(m.text&&sl!==tl)m.translated=await tr(m.text,sl,tl);
   const mid="m"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);if(m.audio||m.file)await IDB.put(mid,{audio:m.audio||"",file:m.file||null}).catch(()=>{});
   await db.collection("chats/"+pair(uid,peer.id)+"/msgs").doc(mid).set(m);
   await db.collection("threads").doc(pair(uid,peer.id)).set({members:[uid,peer.id],last:m.translated.slice(0,80),lastFrom:uid,lastLang:tl,voice:!!voice,kind:m.kind||(m.direct&&!m.text?"voice":""),ts:m.ts});
-  pend=pend.filter(x=>x!==pm);drawMsgs();
+  pend=pend.filter(x=>x!==pm);drawMsgs();notifyPeer("message",toId);
  }catch(e){pm.pending=false;pm.err=true;drawMsgs();$("vnote").textContent="Envoi impossible : "+((e&&e.message)||"connexion")}
 }
 $("send").onclick=()=>{sendMsg($("txt").value,false);$("txt").value=""};
@@ -691,6 +711,120 @@ function quoteEl(m){
   if(el){el.scrollIntoView({block:"center",behavior:"smooth"});el.style.outline="2px solid var(--pr)";setTimeout(()=>{el.style.outline=""},1200)}};
  q.append(who,t);f.append(q);return f;
 }
+
+/* ---- alertes hors ligne (e-mail / SMS) ---- */
+async function notifyPeer(kind,toId){
+ if(typeof sb==="undefined"||!toId)return;
+ try{const{data:{session}}=await sb.auth.getSession();if(!session)return;
+  await fetch("/api/notify",{method:"POST",headers:{"content-type":"application/json",Authorization:"Bearer "+session.access_token},body:JSON.stringify({to:toId,kind})})}catch(e){}
+}
+async function loadPriv(){
+ if(typeof sb==="undefined"||!uid)return;
+ try{const{data}=await sb.from("private_contacts").select("*").eq("uid",uid).maybeSingle();
+  if(data){$("ne").checked=!!data.notify_email;$("ns").checked=!!data.notify_sms;if(data.phone&&!$("phone").value)$("phone").value=data.phone}else $("ne").checked=true;
+ }catch(e){}
+}
+async function savePriv(){
+ if(typeof sb==="undefined"||!uid)return;
+ const ph=normPh($("phone").value);
+ if($("ns").checked&&!ph){$("nst").textContent="Ajoutez votre numéro dans le profil pour recevoir des SMS.";$("ns").checked=false}
+ try{const r=await sb.from("private_contacts").upsert({uid,phone:ph?"+"+ph:null,notify_email:$("ne").checked,notify_sms:$("ns").checked,updated:new Date().toISOString()});
+  if(r.error)throw r.error;if(ph||!$("ns").checked)$("nst").textContent="Préférences enregistrées."}catch(e){$("nst").textContent="Enregistrement impossible."}
+}
+$("ne").onchange=savePriv;$("ns").onchange=savePriv;
+
+/* ---- appels vocaux (WebRTC) ---- */
+// Pour les réseaux mobiles stricts, ajoutez un serveur TURN : {urls:"turn:...",username:"...",credential:"..."}
+const ICE=[{urls:"stun:stun.l.google.com:19302"}];
+let call=null,callsInit=false,ringIv=null;
+function stopRing(){if(ringIv){clearInterval(ringIv);ringIv=null}}
+function startRing(){stopRing();beep();ringIv=setInterval(beep,1600)}
+function callUI(name,status,showAccept){$("calln").textContent=name;$("calls").textContent=status;$("callacc").classList.toggle("hide",!showAccept);$("callui").classList.remove("hide")}
+function sendSig(type,data){return db.collection("callsig/"+call.pairId+"/m").add({from:uid,cid:call.cid,type,data:JSON.stringify(data),ts:Date.now()}).catch(()=>{})}
+async function flushIce(){for(const c of call.pendingIce.splice(0)){try{await call.pc.addIceCandidate(c)}catch(e){}}}
+function startTimer(){
+ if(!call||call.timer)return;stopRing();call.state="active";call.t0=Date.now();
+ call.timer=setInterval(()=>{$("calls").textContent="En communication "+mmss(Math.round((Date.now()-call.t0)/1000))},1000);
+}
+function makePC(){
+ const pc=new RTCPeerConnection({iceServers:ICE});
+ pc.onicecandidate=e=>{if(e.candidate&&call)sendSig("ice",e.candidate)};
+ pc.ontrack=e=>{$("raudio").srcObject=e.streams[0]};
+ pc.onconnectionstatechange=()=>{if(!call)return;if(pc.connectionState==="connected")startTimer();if(pc.connectionState==="failed"){$("vnote").textContent="Connexion de l’appel impossible (réseau).";endCall(true,"ended")}};
+ call.stream.getTracks().forEach(t=>pc.addTrack(t,call.stream));call.pc=pc;return pc;
+}
+function endCall(notifyRemote,state){
+ if(!call)return;const c=call;call=null;
+ clearInterval(c.timer);clearTimeout(c.to);stopRing();
+ try{c.pc&&c.pc.close()}catch(e){}
+ try{c.stream&&c.stream.getTracks().forEach(t=>t.stop())}catch(e){}
+ if(c.unsub)c.unsub();
+ if(notifyRemote)db.collection("calls").doc(c.pairId).set({...c.doc,state:state||"ended",ts:Date.now()}).catch(()=>{});
+ $("callui").classList.add("hide");$("raudio").srcObject=null;
+}
+function sigSnap(s){
+ if(!call)return;
+ const l=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.ts-b.ts);
+ for(const m of l){if(m.from===uid||m.cid!==call.cid||call.seen.has(m.id))continue;call.seen.add(m.id);handleSig(m)}
+}
+async function handleSig(m){
+ if(!call)return;const data=JSON.parse(m.data);
+ try{
+  if(m.type==="offer"){call.offer=data;if(call.accepted)await answerCall()}
+  else if(m.type==="answer"&&call.pc){await call.pc.setRemoteDescription(data);await flushIce()}
+  else if(m.type==="ice"){if(call.pc&&call.pc.remoteDescription)await call.pc.addIceCandidate(data);else call.pendingIce.push(data)}
+ }catch(e){}
+}
+async function answerCall(){
+ if(!call||!call.offer||call.answered)return;call.answered=true;
+ const pc=call.pc||makePC();
+ await pc.setRemoteDescription(call.offer);await flushIce();
+ const ans=await pc.createAnswer();await pc.setLocalDescription(ans);await sendSig("answer",ans);
+}
+async function startCall(){
+ if(call||!peer)return;
+ if(!(navigator.mediaDevices&&window.RTCPeerConnection)){$("vnote").textContent="Les appels ne sont pas pris en charge par ce navigateur.";return}
+ let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){$("vnote").textContent="Accès au micro refusé.";return}
+ const pairId=pair(uid,peer.id),cid=Date.now(),name=peer.dname||peer.pseudo;
+ call={pairId,cid,role:"caller",stream,peerId:peer.id,name,state:"ringing",pendingIce:[],seen:new Set(),doc:{from:uid,to:peer.id,fromName:prof.dname||prof.pseudo,cid}};
+ callUI(name,"Appel en cours…",false);startRing();
+ call.unsub=db.collection("callsig/"+pairId+"/m").onSnapshot(sigSnap);
+ try{
+  await db.collection("calls").doc(pairId).set({...call.doc,state:"ringing",ts:Date.now()});
+  const pc=makePC();const off=await pc.createOffer({offerToReceiveAudio:true});await pc.setLocalDescription(off);await sendSig("offer",off);
+ }catch(e){endCall(false);$("vnote").textContent="Impossible de lancer l’appel.";return}
+ notifyPeer("call",peer.id);
+ call.to=setTimeout(()=>{if(call&&call.state==="ringing"){$("vnote").textContent="Pas de réponse.";endCall(true,"missed")}},45000);
+}
+function initCalls(){
+ if(callsInit)return;callsInit=true;
+ db.collection("calls").onSnapshot(s=>{
+  for(const d of s.docs){
+   const c=d.data();if(!c)continue;
+   if(call&&d.id===call.pairId&&c.cid===call.cid&&["ended","declined","missed"].includes(c.state)){
+    $("vnote").textContent=c.state==="declined"?"Appel refusé.":c.state==="missed"?"Appel manqué.":"Appel terminé.";endCall(false);continue;
+   }
+   if(c.to===uid&&c.state==="ringing"&&Date.now()-c.ts<45000&&!(call&&call.cid===c.cid)){
+    if(call){db.collection("calls").doc(d.id).set({...c,state:"declined",ts:Date.now()}).catch(()=>{});continue}
+    const p=people.find(x=>x.id===c.from)||{},name=c.fromName||p.dname||p.pseudo||"Contact";
+    call={pairId:d.id,cid:c.cid,role:"callee",peerId:c.from,name,state:"ringing",pendingIce:[],seen:new Set(),doc:{from:c.from,to:uid,fromName:c.fromName,cid:c.cid}};
+    call.unsub=db.collection("callsig/"+d.id+"/m").onSnapshot(sigSnap);
+    callUI(name,"Appel entrant…",true);startRing();
+    if(document.hidden&&"Notification"in window&&Notification.permission==="granted"){try{const o={body:"Appel entrant",tag:"call",requireInteraction:true,vibrate:[300,150,300,150,300]};swReg?swReg.showNotification(name,o):new Notification(name,o)}catch(e){}}
+    call.to=setTimeout(()=>{if(call&&call.role==="callee"&&call.state==="ringing")endCall(false)},46000);
+   }
+  }
+ });
+}
+$("callbtn").onclick=startCall;
+$("callacc").onclick=async()=>{
+ if(!call||call.role!=="callee")return;
+ let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){endCall(true,"declined");$("vnote").textContent="Accès au micro refusé.";return}
+ call.stream=stream;call.accepted=true;stopRing();callUI(call.name,"Connexion…",false);makePC();
+ db.collection("calls").doc(call.pairId).set({...call.doc,state:"active",ts:Date.now()}).catch(()=>{});
+ await answerCall();
+};
+$("callend").onclick=()=>{if(call)endCall(true,call.role==="callee"&&call.state==="ringing"?"declined":"ended")};
 
 /* navigation */
 function go(t){
