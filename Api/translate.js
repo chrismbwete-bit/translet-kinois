@@ -3,7 +3,7 @@
 
 const SUPABASE_URL = "https://mifbkqeoeoeusejmgcrk.supabase.co";
 const SUPABASE_KEY = "sb_publishable_znrEnsO2YyzxsR5gBGrObQ_IAuOo05E";
-const GEMINI_MODEL = "gemini-3.8-flash";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 module.exports = async (req, res) => {
   if (req.method !== "POST") {
@@ -11,7 +11,6 @@ module.exports = async (req, res) => {
   }
 
   try {
-    // 1. Vérifie que l'utilisateur est connecté via Supabase Auth
     const auth = req.headers.authorization || "";
     const u = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
       headers: { Authorization: auth, apikey: SUPABASE_KEY },
@@ -20,9 +19,8 @@ module.exports = async (req, res) => {
       return res.status(401).json({ error: "non connecté" });
     }
 
-    // 2. Vérifie la présence de la clé Gemini côté serveur
     if (!process.env.GEMINI_API_KEY) {
-      return res.status(500).json({ error: "GEMINI_API_KEY manquante sur le serveur" });
+      return res.status(500).json({ error: "GEMINI_API_KEY manquante sur Vercel" });
     }
 
     const { prompt } = req.body || {};
@@ -30,8 +28,7 @@ module.exports = async (req, res) => {
       return res.status(400).json({ error: "prompt manquant" });
     }
 
-    // 3. Appel à l'API Gemini
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${gemini-3.8-flash}:generateContent`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
     const r = await fetch(endpoint, {
       method: "POST",
       headers: {
@@ -44,6 +41,10 @@ module.exports = async (req, res) => {
             parts: [{ text: String(prompt).slice(0, 8000) }],
           },
         ],
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.2,
+        },
       }),
     });
 
@@ -54,7 +55,7 @@ module.exports = async (req, res) => {
       });
     }
 
-    const text =
+    const rawText =
       (j.candidates &&
         j.candidates[0] &&
         j.candidates[0].content &&
@@ -63,41 +64,26 @@ module.exports = async (req, res) => {
         j.candidates[0].content.parts[0].text) ||
       "";
 
-    return res.status(200).json({ text });
+    if (!rawText) {
+      return res.status(502).json({ error: "Réponse vide de Gemini" });
+    }
+
+    return res.status(200).json({ text: rawText });
   } catch (e) {
     return res.status(500).json({ error: String(e) });
   }
 };
 ```[cite: 5, 7]
 
----
+2. **Enregistre (`Commit changes`) sur GitHub** et attends que Vercel termine le redéploiement automatique (environ 30 secondes dans **Vercel > Deployments**).
+   * *Vérification :* Le statut du déploiement sur Vercel passe à **Ready** avec le dernier commit.
 
-### Étape 2 : Rendre Translet Kinois installable sur tous les téléphones
+3. **Teste une traduction dans l'application :**
+   * Recharge `[https://translet-kinois-wmhb.vercel.app/](https://translet-kinois-wmhb.vercel.app/)`, écris « Mbote » (Lingala → Français) et clique sur **Traduire**[cite: 5].
+   * *Vérification :* Le résultat « Bonjour » s'affiche sans l'erreur « réponse IA inattendue »[cite: 5].
 
-Tu as déjà un `sw.js` (Service Worker)[cite: 6]. Pour que l'application puisse s'installer sur l'écran d'accueil des téléphones comme une application (PWA), il suffit d'ajouter un fichier `manifest.json` à la racine (à côté de `index.html` et `sw.js`) et de le relier dans `index.html`[cite: 5, 6].
-
-Voici un `manifest.json` prêt pour **Translet Kinois**[cite: 5] :
-
-```json
-{
-  "name": "Translet Kinois",
-  "short_name": "Translet Kinois",
-  "description": "Traduction vocale et écrite en lingala, kiswahili, français, anglais et kikongo avec chat intégré.",
-  "start_url": "./",
-  "scope": "./",
-  "display": "standalone",
-  "background_color": "#0d0d0d",
-  "theme_color": "#0d0d0d",
-  "icons": [
-    {
-      "src": "icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png"
-    },
-    {
-      "src": "icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png"
-    }
-  ]
-}
+<ElicitationsGroup message="Si l'erreur persiste après la mise à jour de api/translate.js :">
+  <Elicitation label="Voir la réponse exacte dans F12" query="Comment regarder dans l'onglet Réseau (F12) ce que /api/translate renvoie exactement ?"/>
+  <Elicitation label="Tester un autre modèle Gemini" query="Le modèle gemini-3.5-flash-lite renvoie une erreur. Quel autre modèle Gemini gratuit mettre dans api/translate.js ?"/>
+  <Elicitation label="Passer à l'installation mobile (APK)" query="La traduction fonctionne maintenant ! Comment installer l'application et créer l'APK pour Android ?"/>
+</ElicitationsGroup>
