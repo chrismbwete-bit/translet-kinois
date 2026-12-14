@@ -31,7 +31,7 @@ module.exports = async (req, res) => {
     }
 
     // 3. Appel à l'API Gemini
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${gemini-3.8-flash}:generateContent`;
     const r = await fetch(endpoint, {
       method: "POST",
       headers: {
