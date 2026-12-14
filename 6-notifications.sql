@@ -22,3 +22,15 @@ create table if not exists public.notif_log (
 );
 create index if not exists notif_log_idx on public.notif_log (sender, recipient, kind, ts desc);
 alter table public.notif_log enable row level security;  -- aucune règle : seul le serveur (service_role) y accède
+
+-- Abonnements aux notifications push (barre de notification, même application fermée)
+create table if not exists public.push_subs (
+  endpoint text primary key,
+  uid uuid not null references auth.users(id) on delete cascade,
+  sub jsonb not null,
+  created timestamptz default now()
+);
+alter table public.push_subs enable row level security;
+drop policy if exists own_all on public.push_subs;
+create policy own_all on public.push_subs for all to authenticated
+  using (uid = auth.uid()) with check (uid = auth.uid());

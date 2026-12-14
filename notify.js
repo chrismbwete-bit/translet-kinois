@@ -29,15 +29,33 @@ module.exports = async (req, res) => {
     if (!UUID.test(to || "") || !["message", "call"].includes(kind) || to === me) return res.status(400).json({ error: "requête invalide" });
     if (!SERVICE) return res.status(500).json({ error: "SUPABASE_SERVICE_ROLE_KEY manquante" });
 
+    // 0) Notification push dans la barre de notification (même application fermée).
+    //    Le contenu du message n'est jamais envoyé ; l'application ouverte l'ignore.
+    let pushed = 0;
+    let webpush = null;
+    try { webpush = require("web-push"); } catch (e) {}
+    if (webpush && process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+      webpush.setVapidDetails(process.env.VAPID_SUBJECT || "mailto:admin@example.com", process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
+      const subs = await (await rest(`push_subs?uid=eq.${to}&select=endpoint,sub`)).json();
+      for (const sb of Array.isArray(subs) ? subs : []) {
+        try {
+          await webpush.sendNotification(sb.sub, JSON.stringify({ kind }), { TTL: 3600, urgency: kind === "call" ? "high" : "normal" });
+          pushed++;
+        } catch (e) {
+          if (e.statusCode === 404 || e.statusCode === 410) await rest(`push_subs?endpoint=eq.${encodeURIComponent(sb.endpoint)}`, { method: "DELETE" });
+        }
+      }
+    }
+
     // 1) Le destinataire est-il en ligne ? (alors l'application le prévient déjà)
     const prof = await (await rest(`kv?collection=eq.profiles&id=eq.${to}&select=data`)).json();
     const pd = (prof[0] && prof[0].data) || {};
-    if (pd.seen && Date.now() - pd.seen < 75000) return res.status(200).json({ skipped: "en ligne" });
+    if (pd.seen && Date.now() - pd.seen < 75000) return res.status(200).json({ skipped: "en ligne", push: pushed });
 
     // 2) Anti-spam : une alerte maximum toutes les 10 minutes par expéditeur et par type
     const since = new Date(Date.now() - 10 * 60000).toISOString();
     const log = await (await rest(`notif_log?sender=eq.${me}&recipient=eq.${to}&kind=eq.${kind}&ts=gte.${since}&select=ts&limit=1`)).json();
-    if (log.length) return res.status(200).json({ skipped: "déjà prévenu" });
+    if (log.length) return res.status(200).json({ skipped: "déjà prévenu", push: pushed });
 
     // 3) Préférences et coordonnées du destinataire
     const pc = (await (await rest(`private_contacts?uid=eq.${to}&select=*`)).json())[0] || { notify_email: true };
@@ -79,7 +97,7 @@ module.exports = async (req, res) => {
     }
 
     await rest("notif_log", { method: "POST", body: JSON.stringify({ sender: me, recipient: to, kind }), headers: { Prefer: "return=minimal" } });
-    return res.status(200).json(out);
+    return res.status(200).json({ ...out, push: pushed });
   } catch (e) {
     return res.status(500).json({ error: String(e.message || e) });
   }
