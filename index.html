@@ -368,7 +368,7 @@ async function loadProfile(){
   if(s.exists){prof=s.data();$("pseudo").value=prof.pseudo;$("dname").value=prof.dname||"";$("plang").value=prof.lang;$("src").value=prof.lang;
    $("who").textContent="@"+prof.pseudo;$("del").classList.remove("hide");$("ptitle").textContent="Mon profil";}
  }catch(e){}
- paintPav();showGuest();loadPriv();
+ paintPav();showGuest();loadPriv();subscribePush();
  if(prof){watch();startPing();initCalls()}
 }
 $("save").onclick=async()=>{
@@ -432,7 +432,7 @@ function headRoom(p){
  $("rav").textContent="";$("rav").append(avatar(p,"sm"));
 }
 function openRoom(p){
- headRoom(p);openAt=Date.now();pend=[];$("sl").value=prof.lang;$("tl").value="auto";syncMode();replyTo=null;$("rbar").classList.add("hide");
+ headRoom(p);openAt=Date.now();pend=[];clearPending();$("sl").value=prof.lang;$("tl").value="auto";syncMode();replyTo=null;$("rbar").classList.add("hide");
  peerSeen=0;myRead=0;if(unsubReads)unsubReads();
  unsubReads=db.collection("reads/"+pair(uid,p.id)+"/by").onSnapshot(sn=>{let mx=0;for(const d of sn.docs)if(d.id!==uid)mx=Math.max(mx,(d.data()||{}).ts||0);peerSeen=mx;drawMsgs()});
  $("mslist").classList.add("hide");$("room").classList.remove("hide");$("msgs").textContent="";
@@ -529,7 +529,7 @@ $("phone").value=lg("tk_phone")||"";
 const nBase=Date.now();let swReg=null;
 if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").then(r=>swReg=r).catch(()=>{});
 function notifSt(){$("notifst").textContent=!("Notification"in window)?"Non pris en charge par ce navigateur.":Notification.permission==="granted"?"Activées.":Notification.permission==="denied"?"Bloquées : autorisez-les dans les réglages du navigateur.":"Désactivées."}
-$("notifbtn").onclick=async()=>{if("Notification"in window)try{await Notification.requestPermission()}catch(e){}notifSt()};notifSt();
+$("notifbtn").onclick=async()=>{if("Notification"in window)try{await Notification.requestPermission()}catch(e){}notifSt();subscribePush()};notifSt();
 function toast(title,body,p){const t=$("toast");t.textContent="💬 "+title+" : "+body;t.classList.remove("hide");t.onclick=()=>{t.classList.add("hide");go("ms");openRoom(p)};clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.add("hide"),5000)}
 async function notifyNew(){
  for(const t of threads){
@@ -540,10 +540,7 @@ async function notifyNew(){
   let body=t.kind?KL[t.kind]:(t.last||"");if(!t.kind&&t.last&&t.lastLang!==prof.lang){try{body=await tr(t.last,t.lastLang,prof.lang)}catch(e){}}
   body=(t.voice?"🎤 ":"")+body;const title=p.dname||p.pseudo;
   if(!document.hidden)toast(title,body,p);
-  else if("Notification"in window&&Notification.permission==="granted"){
-   const o={body,tag:t.id,vibrate:[200,100,200]};if(p.photo)o.icon=p.photo;
-   try{swReg?swReg.showNotification(title,o):new Notification(title,o)}catch(e){}
-  }
+  else groupedNotif();
  }
 }
 
@@ -810,7 +807,7 @@ function initCalls(){
     call={pairId:d.id,cid:c.cid,role:"callee",peerId:c.from,name,state:"ringing",pendingIce:[],seen:new Set(),doc:{from:c.from,to:uid,fromName:c.fromName,cid:c.cid}};
     call.unsub=db.collection("callsig/"+d.id+"/m").onSnapshot(sigSnap);
     callUI(name,"Appel entrant…",true);startRing();
-    if(document.hidden&&"Notification"in window&&Notification.permission==="granted"){try{const o={body:"Appel entrant",tag:"call",requireInteraction:true,vibrate:[300,150,300,150,300]};swReg?swReg.showNotification(name,o):new Notification(name,o)}catch(e){}}
+    if(document.hidden&&"Notification"in window&&Notification.permission==="granted"){try{const o={body:"Translet Kinois",tag:"tk-call",renotify:true,requireInteraction:true,icon:"icon-192.png",badge:"badge-72.png",vibrate:[300,150,300,150,300]};swReg?swReg.showNotification("📞 Appel entrant",o):new Notification("📞 Appel entrant",o)}catch(e){}}
     call.to=setTimeout(()=>{if(call&&call.role==="callee"&&call.state==="ringing")endCall(false)},46000);
    }
   }
@@ -825,6 +822,33 @@ $("callacc").onclick=async()=>{
  await answerCall();
 };
 $("callend").onclick=()=>{if(call)endCall(true,call.role==="callee"&&call.state==="ringing"?"declined":"ended")};
+
+/* ---- notification groupée + pastille + push ---- */
+const VAPID_PUBLIC=""; // collez ici votre clé publique VAPID (voir instructions)
+let pendingCount=0;
+function setBadge(n){try{if(n>0&&navigator.setAppBadge)navigator.setAppBadge(n);else if(navigator.clearAppBadge)navigator.clearAppBadge()}catch(e){}}
+function clearPending(){
+ pendingCount=0;setBadge(0);
+ try{if(swReg)swReg.getNotifications().then(l=>l.forEach(n=>{if(n.tag==="tk-msg"||n.tag==="tk-call")n.close()}))}catch(e){}
+}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)clearPending()});
+function groupedNotif(){
+ pendingCount++;setBadge(pendingCount);
+ if(!("Notification"in window)||Notification.permission!=="granted")return;
+ const o={body:"💬 "+(pendingCount>1?pendingCount+" nouveaux messages":"Nouveau message"),tag:"tk-msg",renotify:true,icon:"icon-192.png",badge:"badge-72.png",vibrate:[200,100,200]};
+ try{swReg?swReg.showNotification("Translet Kinois",o):new Notification("Translet Kinois",o)}catch(e){}
+}
+const u8=b=>{const p="=".repeat((4-b.length%4)%4),r=atob((b+p).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from([...r].map(c=>c.charCodeAt(0)))};
+async function subscribePush(){
+ try{
+  if(!VAPID_PUBLIC||!("serviceWorker"in navigator)||!("PushManager"in window)||typeof sb==="undefined"||!uid)return;
+  if(!("Notification"in window)||Notification.permission!=="granted")return;
+  const reg=await navigator.serviceWorker.ready;
+  let sub=await reg.pushManager.getSubscription();
+  if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:u8(VAPID_PUBLIC)});
+  await sb.from("push_subs").upsert({endpoint:sub.endpoint,uid,sub:sub.toJSON()});
+ }catch(e){}
+}
 
 /* navigation */
 function go(t){
