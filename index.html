@@ -310,18 +310,14 @@ function speak(text,lang){
 }
 async function listen(lang,onText,onEnd){
  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
- if(!L[lang][1])return false;
- if(SR){
-  const r=new SR();r.lang=L[lang][1];r.interimResults=true;r.continuous=true;
-  r.onresult=e=>{let t="";for(const x of e.results)t+=x[0].transcript;onText(t)};
-  r.onend=()=>{rec=null;onEnd()};r.onerror=()=>{};r.start();rec={stop:()=>r.stop()};return true;
+ if(SR&&L[lang][1]&&!srBroken){
+  const r=new SR();r.lang=L[lang][1];r.interimResults=true;r.continuous=true;let got=false,failed=false;
+  r.onresult=e=>{let t="";for(const x of e.results)t+=x[0].transcript;if(t)got=true;onText(t)};
+  r.onerror=ev=>{if(["network","service-not-allowed","language-not-supported","audio-capture"].includes(ev.error)&&!got){failed=true;srBroken=true}};
+  r.onend=()=>{rec=null;if(failed&&!got){serverListen(lang,onText,onEnd).then(ok=>{if(!ok)onEnd()});return}onEnd()};
+  try{r.start();rec={stop:()=>r.stop()};return true}catch(e){srBroken=true}
  }
- try{
-  const d=await claude.use("dictation");if(!d)return false;let acc="";
-  d.onFinal(({text})=>{acc+=(acc?" ":"")+text;onText(acc)});
-  d.onState(({state})=>{if(state==="idle"){rec=null;onEnd()}});
-  await d.start();rec={stop:()=>d.stop()};return true;
- }catch(e){return false}
+ return serverListen(lang,onText,onEnd);
 }
 
 /* ---- A. traduction ---- */
@@ -516,12 +512,13 @@ $("vmic").onclick=async()=>{
  if(vs)return;let stream;
  try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){$("vnote").textContent="Accès au micro refusé ou indisponible.";return}
  const mr=new MediaRecorder(stream,{audioBitsPerSecond:S.save?12000:20000}),ch=[];
- vs={mr,cancel:false,t0:Date.now(),text:""};
+ vs={mr,cancel:false,t0:Date.now(),text:""};vs.done=new Promise(r=>{vs.resolveDone=r});
  mr.ondataavailable=e=>ch.push(e.data);
  const iv=setInterval(()=>{const s=Math.round((Date.now()-vs.t0)/1000);$("tm").textContent=mmss(s);if(s>=45)mr.stop()},500);
  mr.onstop=async()=>{
   clearInterval(iv);stream.getTracks().forEach(t=>t.stop());if(rec)rec.stop();
   const v=vs;vs=null;$("recbar").classList.add("hide");$("vmic").classList.remove("hide");if(v.cancel)return;
+  $("vnote").textContent="Transcription…";await Promise.race([v.done,new Promise(r=>setTimeout(r,15000))]);v.sent=true;syncMode();
   const dur=Math.round((Date.now()-v.t0)/1000),text=v.text||$("txt").value;
   const direct=sameLang();
   if(!text.trim()&&!direct){$("vnote").textContent="Pas de transcription : tapez le texte de votre vocal dans le champ, puis réenregistrez.";return}
@@ -530,7 +527,7 @@ $("vmic").onclick=async()=>{
   $("txt").value="";sendMsg(text,true,ok?url:null,dur,direct?{direct:true}:null);
  };
  mr.start();$("tm").textContent="0:00";$("recbar").classList.remove("hide");$("vmic").classList.add("hide");
- listen($("sl").value,t=>{if(vs)vs.text=t;$("txt").value=t},()=>{});
+ {const v0=vs;listen($("sl").value,t=>{if(v0.cancel||v0.sent)return;v0.text=t;$("txt").value=t},()=>v0.resolveDone()).then(ok=>{if(!ok)v0.resolveDone()})}
 };
 $("rcx").onclick=()=>{if(vs){vs.cancel=true;vs.mr.stop();$("txt").value=""}};
 $("rok").onclick=()=>{if(vs)vs.mr.stop()};
@@ -755,9 +752,20 @@ async function savePriv(){
 $("ne").onchange=savePriv;$("ns").onchange=savePriv;
 
 /* ---- appels vocaux (WebRTC) ---- */
-// Pour les réseaux mobiles stricts, ajoutez un serveur TURN : {urls:"turn:...",username:"...",credential:"..."}
-const ICE=[{urls:"stun:stun.l.google.com:19302"}];
-let call=null,callsInit=false,ringIv=null;
+// Serveurs STUN par défaut ; /api/ice ajoute un serveur TURN (indispensable sur beaucoup de réseaux mobiles)
+let ICE=[{urls:["stun:stun.l.google.com:19302","stun:global.stun.twilio.com:3478"]}],iceAt=0,hasTurn=false;
+async function getIce(){
+ if(Date.now()-iceAt<600000)return;
+ try{
+  if(typeof sb==="undefined")return;
+  const{data:{session}}=await sb.auth.getSession();if(!session)return;
+  const r=await fetch("/api/ice",{headers:{Authorization:"Bearer "+session.access_token}});if(!r.ok)return;
+  const j=await r.json();
+  if(Array.isArray(j.iceServers)&&j.iceServers.length){ICE=j.iceServers;iceAt=Date.now();hasTurn=JSON.stringify(ICE).includes("turn")}
+ }catch(e){}
+}
+const iceReady=()=>Promise.race([getIce(),new Promise(r=>setTimeout(r,4000))]);
+let call=null,callsInit=false,ringIv=null;const handled=new Set();
 function stopRing(){if(ringIv){clearInterval(ringIv);ringIv=null}}
 function startRing(){stopRing();beep();ringIv=setInterval(beep,1600)}
 function callUI(name,status,showAccept){$("calln").textContent=name;$("calls").textContent=status;$("callacc").classList.toggle("hide",!showAccept);$("callui").classList.remove("hide")}
@@ -767,11 +775,20 @@ function startTimer(){
  if(!call||call.timer)return;stopRing();call.state="active";call.t0=Date.now();
  call.timer=setInterval(()=>{$("calls").textContent="En communication "+mmss(Math.round((Date.now()-call.t0)/1000))},1000);
 }
+function callStatus(t){if(call)$("calls").textContent=t}
 function makePC(){
  const pc=new RTCPeerConnection({iceServers:ICE});
  pc.onicecandidate=e=>{if(e.candidate&&call)sendSig("ice",e.candidate)};
- pc.ontrack=e=>{$("raudio").srcObject=e.streams[0]};
- pc.onconnectionstatechange=()=>{if(!call)return;if(pc.connectionState==="connected")startTimer();if(pc.connectionState==="failed"){$("vnote").textContent="Connexion de l’appel impossible (réseau).";endCall(true,"ended")}};
+ pc.ontrack=e=>{const a=$("raudio");a.srcObject=e.streams[0];a.play().catch(()=>{})};
+ pc.oniceconnectionstatechange=()=>{if(call&&pc.iceConnectionState==="checking")callStatus("Connexion…")};
+ pc.onconnectionstatechange=()=>{
+  if(!call)return;const st=pc.connectionState;
+  if(st==="connected")startTimer();
+  if(st==="failed"){
+   callStatus(hasTurn?"Connexion impossible (réseau).":"Connexion impossible : réseau mobile bloqué (serveur TURN requis).");
+   const c=call;setTimeout(()=>{if(call===c)endCall(true,"ended")},3500);
+  }
+ };
  call.stream.getTracks().forEach(t=>pc.addTrack(t,call.stream));call.pc=pc;return pc;
 }
 function endCall(notifyRemote,state){
@@ -808,31 +825,31 @@ async function startCall(){
  let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){$("vnote").textContent="Accès au micro refusé.";return}
  const pairId=pair(uid,peer.id),cid=Date.now(),name=peer.dname||peer.pseudo;
  call={pairId,cid,role:"caller",stream,peerId:peer.id,name,state:"ringing",pendingIce:[],seen:new Set(),doc:{from:uid,to:peer.id,fromName:prof.dname||prof.pseudo,cid}};
- callUI(name,"Appel en cours…",false);startRing();
+ callUI(name,"Appel en cours…",false);startRing();notifyPeer("call",peer.id);
  call.unsub=db.collection("callsig/"+pairId+"/m").onSnapshot(sigSnap);
  try{
   await db.collection("calls").doc(pairId).set({...call.doc,state:"ringing",ts:Date.now()});
-  const pc=makePC();const off=await pc.createOffer({offerToReceiveAudio:true});await pc.setLocalDescription(off);await sendSig("offer",off);
+  await iceReady();const pc=makePC();const off=await pc.createOffer({offerToReceiveAudio:true});await pc.setLocalDescription(off);await sendSig("offer",off);
  }catch(e){endCall(false);$("vnote").textContent="Impossible de lancer l’appel.";return}
- notifyPeer("call",peer.id);
- call.to=setTimeout(()=>{if(call&&call.state==="ringing"){$("vnote").textContent="Pas de réponse.";endCall(true,"missed")}},45000);
+ call.to=setTimeout(()=>{if(call&&call.state==="ringing"){$("vnote").textContent="Pas de réponse.";endCall(true,"missed")}},60000);
 }
 function initCalls(){
- if(callsInit)return;callsInit=true;
+ if(callsInit)return;callsInit=true;getIce();
  db.collection("calls").onSnapshot(s=>{
   for(const d of s.docs){
    const c=d.data();if(!c)continue;
    if(call&&d.id===call.pairId&&c.cid===call.cid&&["ended","declined","missed"].includes(c.state)){
     $("vnote").textContent=c.state==="declined"?"Appel refusé.":c.state==="missed"?"Appel manqué.":"Appel terminé.";endCall(false);continue;
    }
-   if(c.to===uid&&c.state==="ringing"&&Date.now()-c.ts<45000&&!(call&&call.cid===c.cid)){
+   if(c.to===uid&&c.state==="ringing"&&Math.abs(Date.now()-c.cid)<120000&&!handled.has(c.cid)&&!(call&&call.cid===c.cid)){
+    handled.add(c.cid);
     if(call){db.collection("calls").doc(d.id).set({...c,state:"declined",ts:Date.now()}).catch(()=>{});continue}
     const p=people.find(x=>x.id===c.from)||{},name=c.fromName||p.dname||p.pseudo||"Contact";
     call={pairId:d.id,cid:c.cid,role:"callee",peerId:c.from,name,state:"ringing",pendingIce:[],seen:new Set(),doc:{from:c.from,to:uid,fromName:c.fromName,cid:c.cid}};
     call.unsub=db.collection("callsig/"+d.id+"/m").onSnapshot(sigSnap);
     callUI(name,"Appel entrant…",true);startRing();
     if(document.hidden&&"Notification"in window&&Notification.permission==="granted"){try{const o={body:"Translet Kinois",tag:"tk-call",renotify:true,requireInteraction:true,icon:"icon-192.png",badge:"badge-72.png",vibrate:[300,150,300,150,300]};swReg?swReg.showNotification("📞 Appel entrant",o):new Notification("📞 Appel entrant",o)}catch(e){}}
-    call.to=setTimeout(()=>{if(call&&call.role==="callee"&&call.state==="ringing")endCall(false)},46000);
+    call.to=setTimeout(()=>{if(call&&call.role==="callee"&&call.state==="ringing")endCall(false)},61000);
    }
   }
  });
@@ -841,7 +858,7 @@ $("callbtn").onclick=startCall;
 $("callacc").onclick=async()=>{
  if(!call||call.role!=="callee")return;
  let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){endCall(true,"declined");$("vnote").textContent="Accès au micro refusé.";return}
- call.stream=stream;call.accepted=true;stopRing();callUI(call.name,"Connexion…",false);makePC();
+ call.stream=stream;call.accepted=true;stopRing();callUI(call.name,"Connexion…",false);await iceReady();if(!call)return;makePC();
  db.collection("calls").doc(call.pairId).set({...call.doc,state:"active",ts:Date.now()}).catch(()=>{});
  await answerCall();
 };
@@ -1033,6 +1050,55 @@ function drawShorts(){
  }
 }
 buildShortsUI();
+
+/* ---- reconnaissance vocale universelle : navigateur, sinon transcription par le serveur ---- */
+let srBroken=false;
+function mergeF32(parts,len){const o=new Float32Array(len);let p=0;for(const a of parts){o.set(a,p);p+=a.length}return o}
+function wavB64(f32,sr){
+ const ratio=sr/16000,n=Math.floor(f32.length/ratio),pcm=new Int16Array(n);
+ for(let i=0;i<n;i++){const a=Math.floor(i*ratio),b=Math.max(a+1,Math.floor((i+1)*ratio));let t=0;for(let j=a;j<b&&j<f32.length;j++)t+=f32[j];const v=Math.max(-1,Math.min(1,t/(b-a)));pcm[i]=v<0?v*32768:v*32767}
+ const h=new DataView(new ArrayBuffer(44)),w=(o,t)=>{for(let i=0;i<t.length;i++)h.setUint8(o+i,t.charCodeAt(i))};
+ w(0,"RIFF");h.setUint32(4,36+n*2,true);w(8,"WAVE");w(12,"fmt ");h.setUint32(16,16,true);h.setUint16(20,1,true);h.setUint16(22,1,true);h.setUint32(24,16000,true);h.setUint32(28,32000,true);h.setUint16(32,2,true);h.setUint16(34,16,true);w(36,"data");h.setUint32(40,n*2,true);
+ const bytes=new Uint8Array(44+n*2);bytes.set(new Uint8Array(h.buffer),0);bytes.set(new Uint8Array(pcm.buffer),44);
+ let bin="";for(let i=0;i<bytes.length;i+=0x8000)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));
+ return btoa(bin);
+}
+async function asr(b64,lang){
+ const prompt="Transcris fidèlement cet enregistrement audio. Langue parlée : "+N[lang]+". Écris uniquement les mots prononcés, dans cette langue, sans traduire, sans commentaire, sans guillemets. S’il n’y a aucune parole audible, réponds par une chaîne vide.";
+ const body={audio:b64,mime:"audio/wav",prompt};
+ const{data:{session}}=await sb.auth.getSession();let r=null;
+ try{r=await fetch("/api/transcribe",{method:"POST",headers:{"content-type":"application/json",Authorization:"Bearer "+(session?session.access_token:"")},body:JSON.stringify(body)})}catch(e){r=null}
+ if(r&&r.status!==404){const j=await r.json().catch(()=>({}));if(!r.ok||j.error)throw new Error(j.error||("erreur "+r.status));return(j.text||"").trim()}
+ const{data,error}=await sb.functions.invoke("translate",{body});
+ if(error){let m=error.message||"erreur";try{const j=await error.context.json();m=j.error||m}catch(e){}throw new Error(m)}
+ if(data&&data.error)throw new Error(data.error);
+ return((data&&data.text)||"").trim();
+}
+async function serverListen(lang,onText,onEnd){
+ const AC=window.AudioContext||window.webkitAudioContext;
+ if(typeof sb==="undefined"||!(navigator.mediaDevices&&AC))return false;
+ let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}catch(e){return false}
+ const ac=new AC();try{await ac.resume()}catch(e){}
+ const src=ac.createMediaStreamSource(stream),sp=ac.createScriptProcessor(4096,1,1),SEG=ac.sampleRate*4,note=$("micnote"),n0=note?note.textContent:"";
+ let parts=[],len=0,acc="",stopped=false,pending=0,err="",ended=false;
+ if(note)note.textContent="🎙 J’écoute… le texte s’écrit toutes les 4 secondes.";
+ const finish=()=>{if(ended)return;ended=true;if(note)note.textContent=err?("Transcription impossible : "+err):n0;onEnd()};
+ const flush=async()=>{
+  if(!len)return;const f=mergeF32(parts,len);parts=[];len=0;
+  let e=0;for(let i=0;i<f.length;i+=16)e+=f[i]*f[i];if(Math.sqrt(e/(f.length/16))<0.006)return;
+  pending++;
+  try{const t=await asr(wavB64(f,ac.sampleRate),lang);if(t){acc+=(acc?" ":"")+t;onText(acc)}}catch(x){err=(x&&x.message)||"erreur"}
+  finally{pending--;if(stopped&&pending===0)finish()}
+ };
+ sp.onaudioprocess=ev=>{if(stopped)return;parts.push(new Float32Array(ev.inputBuffer.getChannelData(0)));len+=parts[parts.length-1].length;if(len>=SEG)flush()};
+ src.connect(sp);sp.connect(ac.destination);
+ rec={stop:()=>{
+  if(stopped)return;stopped=true;rec=null;
+  try{sp.disconnect();src.disconnect();stream.getTracks().forEach(t=>t.stop());ac.close()}catch(e){}
+  flush().then(()=>{if(pending===0)finish()});
+ }};
+ return true;
+}
 
 /* navigation */
 function go(t){
