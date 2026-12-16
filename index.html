@@ -51,6 +51,7 @@ header{border-bottom:3px solid var(--rd);margin-bottom:10px}nav{border-top:2px s
 #splash p{color:#c99a06;margin:22px 0 0;font:600 14px system-ui,sans-serif;letter-spacing:.08em}
 @keyframes tkspin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){#splash img{animation:none}}
+.b>div{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -97,7 +98,7 @@ header{border-bottom:3px solid var(--rd);margin-bottom:10px}nav{border-top:2px s
    <div class="row rb hide" id="recbar"><span style="color:var(--rd)">●</span><b id="tm">0:00</b><div class="wave"><i></i><i></i><i></i><i></i><i></i></div><span style="flex:1"></span><button id="rcx">✕ Annuler</button><button class="p" id="rok">➤ Envoyer</button></div>
    <div id="rbar" class="row hide" style="margin-top:10px;padding:6px 10px;border-left:3px solid var(--pr);background:var(--bd);border-radius:8px"><div id="rtxt" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><button id="rx" aria-label="Annuler la réponse">✕</button></div>
    <div class="row" style="margin-top:10px"><label class="mu" style="margin:0;flex:1">Je parle en<select id="sl"></select></label><span style="padding-top:18px">→</span><label class="mu" style="margin:0;flex:1">Envoyer en<select id="tl"></select></label></div>
-   <div class="row" style="margin-top:10px"><input type="text" id="txt" placeholder="Message…"><button id="att" aria-label="Joindre">📎</button><button id="vmic" aria-label="Enregistrer">🎤</button><button class="p" id="send">Envoyer</button></div>
+   <div class="row" style="margin-top:10px"><textarea id="txt" rows="1" placeholder="Message…" style="resize:none;overflow:hidden;min-height:44px"></textarea><button id="att" aria-label="Joindre">📎</button><button id="vmic" aria-label="Enregistrer">🎤</button><button class="p" id="send">Envoyer</button></div>
    <div id="attm" class="row hide" style="margin-top:8px"><button id="aph">📷 Photo</button><button id="afl">📁 Fichier</button><button id="act">👤 Contact</button><input type="file" id="fin" class="hide"></div>
    <div id="cform" class="hide" style="margin-top:8px"><input type="text" id="cn" placeholder="Nom du contact"><input type="text" id="cp" inputmode="tel" placeholder="Numéro de téléphone" style="margin-top:6px"><button class="p" id="csend" style="margin-top:6px;width:100%">Envoyer le contact</button></div>
    <div class="mu" id="vnote">Parlez ou écrivez dans votre langue (« Je parle en »). Le message est traduit vers « Envoyer en » avant livraison ; le destinataire peut aussi voir l’original et écouter votre voix.</div>
@@ -149,6 +150,7 @@ header{border-bottom:3px solid var(--rd);margin-bottom:10px}nav{border-top:2px s
 <nav>
  <button data-t="tr" class="a">🌐<br>Traduire</button>
  <button data-t="ms">💬<br>Chats <span class="badge hide" id="nb"></span></button>
+ <button data-t="sh">🎬<br>Shorts</button>
  <button data-t="pf">⚙️<br>Réglages</button>
 </nav>
 
@@ -348,11 +350,12 @@ function avatar(p,cls){
  if(p&&p.photo){const i=document.createElement("img");i.className="av "+(cls||"");i.src=p.photo;return i}
  const d=document.createElement("div");d.className="av "+(cls||"");d.textContent=ini(p&&(p.dname||p.pseudo));return d;
 }
-const online=p=>!!(p&&p.seen&&Date.now()-p.seen<75000);
+let pres={};
+const online=p=>!!(p&&p.id&&pres[p.id]&&Date.now()-pres[p.id]<75000);
 const dotEl=p=>{const d=document.createElement("span");d.className="dot"+(online(p)?" on":"");d.title=online(p)?"en ligne":"hors ligne";return d};
 let pinging=false;
 function startPing(){if(pinging)return;pinging=true;
- const ping=v=>db.collection("profiles").doc(uid).update({seen:v}).catch(()=>{});
+ const ping=v=>db.collection("presence").doc(uid).set({seen:v}).catch(()=>{});
  ping(Date.now());setInterval(()=>{if(!document.hidden)ping(Date.now());drawAll()},30000);
  document.addEventListener("visibilitychange",()=>{if(!document.hidden)ping(Date.now())});
  addEventListener("pagehide",()=>ping(0));}
@@ -362,20 +365,38 @@ $("photo").onchange=e=>{
  im.onload=()=>{const c=document.createElement("canvas");c.width=c.height=96;const x=c.getContext("2d");const s=Math.min(im.width,im.height);x.drawImage(im,(im.width-s)/2,(im.height-s)/2,s,s,0,0,96,96);photoData=c.toDataURL("image/jpeg",.7);paintPav()};
  im.src=URL.createObjectURL(f);
 };
+let profErr=false;
+function fillProf(p){prof=p;$("pseudo").value=p.pseudo||"";$("dname").value=p.dname||"";$("plang").value=p.lang||"fr";$("src").value=p.lang||"fr";$("who").textContent="@"+p.pseudo;$("del").classList.remove("hide");$("ptitle").textContent="Mon profil"}
 async function loadProfile(){
+ profErr=false;const ck="tk_prof_"+uid;let cached=null;
+ try{cached=JSON.parse(lg(ck)||"null")}catch(e){}
+ if(cached&&!prof)fillProf(cached);
  try{
   const s=await db.collection("profiles").doc(uid).get();
-  if(s.exists){prof=s.data();$("pseudo").value=prof.pseudo;$("dname").value=prof.dname||"";$("plang").value=prof.lang;$("src").value=prof.lang;
-   $("who").textContent="@"+prof.pseudo;$("del").classList.remove("hide");$("ptitle").textContent="Mon profil";}
- }catch(e){}
+  if(s.exists){const p=s.data();fillProf(p);ls(ck,JSON.stringify(p))}
+  else if(cached){prof=null;try{localStorage.removeItem(ck)}catch(e){}}
+ }catch(e){profErr=true}
  paintPav();showGuest();loadPriv();subscribePush();
- if(prof){watch();startPing();initCalls()}
+ if(prof){watch();startPing();initCalls();initShorts()}
 }
 $("save").onclick=async()=>{
- const p=$("pseudo").value.trim();if(!db||!uid){$("pfs").textContent="Connexion à Claude requise pour créer un compte.";return}
+ const p=$("pseudo").value.trim();
+ if(!db||!uid){$("pfs").textContent="Connexion requise pour créer un compte.";return}
  if(p.length<2){$("pfs").textContent="Pseudo trop court.";return}
- try{const ph=await hashPh($("phone").value);ls("tk_phone",$("phone").value);await db.collection("profiles").doc(uid).set({phash:ph||(prof&&prof.phash)||"",pseudo:p,dname:$("dname").value.trim(),lang:$("plang").value,photo:photoData||(prof&&prof.photo)||"",seen:Date.now()});
-  $("pfs").textContent="Profil enregistré.";savePriv();await loadProfile()}catch(e){$("pfs").textContent="Enregistrement impossible."}
+ if(profErr){await loadProfile();if(profErr){$("pfs").textContent="Réseau instable : vos données n’ont pas été modifiées. Réessayez.";return}}
+ $("save").disabled=true;
+ try{
+  const ph=await hashPh($("phone").value);
+  const all=(await readOnce("profiles")).map(d=>({id:d.id,...d.data()}));
+  if(all.some(x=>x.id!==uid&&(x.pseudo||"").toLowerCase()===p.toLowerCase())){$("pfs").textContent="Ce pseudo est déjà pris.";return}
+  if(ph&&all.some(x=>x.id!==uid&&x.phash===ph)){$("pfs").textContent="Ce numéro est déjà utilisé par un autre compte.";return}
+  const data={phash:ph||(prof&&prof.phash)||"",pseudo:p,dname:$("dname").value.trim(),lang:$("plang").value,photo:photoData||(prof&&prof.photo)||""};
+  await db.collection("profiles").doc(uid).set(data);
+  const chk=await db.collection("profiles").doc(uid).get(),c=chk.exists?chk.data():{};
+  if(c.pseudo===data.pseudo&&c.photo===data.photo&&c.lang===data.lang){photoData="";ls("tk_phone",$("phone").value);savePriv();await loadProfile();$("pfs").textContent="✓ Profil enregistré et vérifié."}
+  else $("pfs").textContent="⚠ Enregistrement non confirmé, réessayez.";
+ }catch(e){$("pfs").textContent="Enregistrement impossible : "+((e&&e.message)||"réseau")}
+ finally{$("save").disabled=false}
 };
 $("del").onclick=async()=>{
  if($("del").dataset.c!=="1"){$("del").dataset.c="1";$("del").textContent="Confirmer la suppression";return}
@@ -391,16 +412,18 @@ const hm=t=>{const d=new Date(t),n=new Date();return d.toDateString()===n.toDate
 let watching=false;
 function watch(){
  if(watching)return;watching=true;
+ db.collection("presence").onSnapshot(s=>{pres={};s.docs.forEach(d=>{pres[d.id]=(d.data()||{}).seen||0});drawAll()});
  db.collection("profiles").onSnapshot(s=>{people=s.docs.map(d=>({id:d.id,...d.data()}));drawAll()});
  db.collection("threads").onSnapshot(s=>{threads=s.docs.map(d=>({id:d.id,...d.data()})).filter(t=>t.members&&t.members.includes(uid)).sort((a,b)=>b.ts-a.ts);drawAll();incoming();notifyNew()});
 }
 function unread(t){return t.lastFrom!==uid&&t.ts>(+lg("tk_seen_"+t.id)||0)}
 function drawAll(){drawThreads();drawContacts();if(peer){const p=people.find(x=>x.id===peer.id);if(p)headRoom(p)}}
 function drawThreads(){
- const box=$("threads");box.textContent="";let n=0;
+ const box=$("threads");box.textContent="";let n=0;const dupe=new Set();
  if(!threads.length){const d=document.createElement("div");d.className="mu";d.style.paddingTop="10px";d.textContent="Aucune conversation. Touchez « Nouveau chat ».";box.append(d)}
  for(const t of threads){
   const pid=t.members.find(x=>x!==uid),p=people.find(x=>x.id===pid)||{id:pid,pseudo:"Utilisateur",lang:"fr"};
+  const key=p.phash||("n:"+(p.pseudo||pid).toLowerCase());if(dupe.has(key)||t.ts<=(+lg("tk_clr_"+t.id)||0))continue;dupe.add(key);
   const r=document.createElement("div");r.className="ct";r.onclick=()=>openRoom(p);
   const mid=document.createElement("div");mid.className="mid";
   const nm=document.createElement("b");nm.append(dotEl(p),p.dname||p.pseudo);
@@ -409,6 +432,7 @@ function drawThreads(){
   mid.append(nm,pv);
   const rt=document.createElement("div");rt.style.textAlign="right";const tm=document.createElement("div");tm.className="mu";tm.textContent=hm(t.ts);rt.append(tm);
   if(unread(t)){n++;const b=document.createElement("span");b.className="badge";b.textContent="●";rt.append(b)}
+  const dx=document.createElement("button");dx.textContent="🗑";dx.title="Supprimer la conversation";dx.style.marginTop="4px";dx.onclick=ev=>{ev.stopPropagation();askDelThread(t)};rt.append(dx);
   r.append(avatar(p),mid,rt);box.append(r);
  }
  $("nb").textContent=n;$("nb").classList.toggle("hide",!n);
@@ -416,7 +440,7 @@ function drawThreads(){
 $("newchat").onclick=()=>$("newpan").classList.toggle("hide");
 function drawContacts(){
  const q=$("find").value.toLowerCase(),box=$("contacts");box.textContent="";
- for(const p of people.filter(p=>p.id!==uid&&(((p.pseudo||"")+(p.dname||"")).toLowerCase().includes(q)||(qhash&&p.phash===qhash)))){
+ for(const p of dedupePeople(people.filter(p=>p.id!==uid&&(((p.pseudo||"")+(p.dname||"")).toLowerCase().includes(q)||(qhash&&p.phash===qhash))))){
   const r=document.createElement("div");r.className="ct";r.onclick=()=>openRoom(p);
   const m=document.createElement("div");m.className="mid";m.append(dotEl(p),(p.dname||p.pseudo)+" (@"+p.pseudo+") ");
   const t=document.createElement("span");t.className="tag";t.textContent=(L[p.lang]||["?"])[0];m.append(t);
@@ -445,7 +469,7 @@ $("back").onclick=()=>{if(unsubMsgs)unsubMsgs();unsubMsgs=null;if(unsubReads)uns
 async function playOrig(m){try{const u=m.audio||((await IDB.get(m.id))||{}).audio;if(!u){$("vnote").textContent="Audio non disponible sur cet appareil.";return}new Audio(u).play().catch(()=>{$("vnote").textContent="Lecture de l’audio impossible ici."})}catch(e){$("vnote").textContent="Audio non disponible."}}
 function drawMsgs(){
  const box=$("msgs");box.textContent="";
- const hid=new Set(JSON.parse(lg("tk_hid")||"[]"));const all=curList.concat(pend).filter(m=>!hid.has(m.id));
+ const hid=new Set(JSON.parse(lg("tk_hid")||"[]"));const clr=+lg("tk_clr_"+pair(uid,peer.id))||0;const all=curList.concat(pend).filter(m=>!hid.has(m.id)&&(m.pending||m.ts>clr));
  for(const m of all){
   const mine=m.from===uid,d=document.createElement("div");d.className="b"+(mine?" me":"");d.dataset.mid=m.id;if(!m.pending)d.onclick=ev=>{if(ev.target.closest("button,a,img,audio,input"))return;setReply(m)};
   const main=document.createElement("div"),sub=document.createElement("small");
@@ -484,7 +508,7 @@ async function sendMsg(text,voice,audio,dur,x){
  }catch(e){pm.pending=false;pm.err=true;drawMsgs();$("vnote").textContent="Envoi impossible : "+((e&&e.message)||"connexion")}
 }
 $("send").onclick=()=>{sendMsg($("txt").value,false);$("txt").value=""};
-$("txt").onkeydown=e=>{if(e.key==="Enter")$("send").click()};
+$("txt").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!matchMedia("(pointer:coarse)").matches){e.preventDefault();$("send").click()}};
 
 /* enregistrement vocal */
 const mmss=s=>Math.floor(s/60)+":"+String(s%60).padStart(2,"0");
@@ -676,7 +700,7 @@ async function harvest(cid){
 }
 async function fileData(m){if(m.file&&m.file.data)return m.file.data;try{const r=await IDB.get(m.id);return r&&r.file?r.file.data:null}catch(e){return null}}
 async function stInfo(){
- try{const a=await IDB.all();const b=a.reduce((x,v)=>x+((v&&v.audio&&v.audio.length)||0)+((v&&v.file&&v.file.data&&v.file.data.length)||0),0);$("stinfo").textContent=a.length+" élément(s) · environ "+Math.round(b*.75/1024)+" Ko"}
+ try{const a=await IDB.all();const b=a.reduce((x,v)=>x+((v&&v.audio&&v.audio.length)||0)+((v&&v.file&&v.file.data&&v.file.data.length)||0)+((v&&v.blob&&v.blob.size)||0)/.75,0);$("stinfo").textContent=a.length+" élément(s) · environ "+Math.round(b*.75/1024)+" Ko"}
  catch(e){$("stinfo").textContent="Stockage local indisponible : les fichiers restent sur le serveur."}
 }
 $("stclr").onclick=async()=>{
@@ -850,10 +874,170 @@ async function subscribePush(){
  }catch(e){}
 }
 
+/* ---- utilitaires : lecture unique, doublons, zone de saisie extensible ---- */
+function readOnce(path){return new Promise((res,rej)=>{let un=null,done=false;
+ const to=setTimeout(()=>{if(!done){done=true;rej(new Error("délai dépassé"))}},8000);
+ try{un=db.collection(path).onSnapshot(s=>{if(done)return;done=true;clearTimeout(to);res(s.docs);setTimeout(()=>{try{un&&un()}catch(e){}},0)})}catch(e){clearTimeout(to);rej(e)}})}
+function dedupePeople(list){
+ const m=new Map();
+ for(const p of list){const k=p.phash||("n:"+(p.pseudo||p.id).toLowerCase());const o=m.get(k);if(!o||(pres[p.id]||0)>(pres[o.id]||0))m.set(k,p)}
+ return[...m.values()];
+}
+function autoGrow(el){
+ const d=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value");
+ const fit=()=>{el.style.height="auto";const mx=Math.round(innerHeight*.4);el.style.height=Math.min(el.scrollHeight+2,mx)+"px";el.style.overflowY=el.scrollHeight>mx?"auto":"hidden"};
+ Object.defineProperty(el,"value",{get(){return d.get.call(el)},set(v){d.set.call(el,v);fit()},configurable:true});
+ el.addEventListener("input",fit);fit();
+}
+autoGrow($("txt"));autoGrow($("in"));
+
+/* ---- supprimer une conversation ---- */
+function mkBtn(label,cls,fn){const b=document.createElement("button");b.textContent=label;if(cls)b.className=cls;b.onclick=fn;return b}
+function askDelThread(t){
+ const pid=t.members.find(x=>x!==uid),p=people.find(x=>x.id===pid)||{pseudo:"ce contact"};
+ const bg=document.createElement("div");bg.style.cssText="position:fixed;inset:0;z-index:70;background:#000b;display:flex;align-items:center;justify-content:center;padding:20px";
+ const c=document.createElement("div");c.className="card";c.style.cssText="max-width:360px;width:100%;margin:0";
+ const h=document.createElement("b");h.textContent="Supprimer la conversation avec "+(p.dname||p.pseudo)+" ?";
+ const i=document.createElement("p");i.className="mu";i.textContent="« Pour moi » la masque seulement chez vous. « Pour tous » efface aussi tous les messages chez l’autre personne.";
+ const col=document.createElement("div");col.style.cssText="display:flex;flex-direction:column;gap:8px";
+ const b2=mkBtn("Supprimer pour tous","",()=>{bg.remove();delThread(t,true)});b2.style.cssText="background:var(--rd);color:#fff";
+ col.append(mkBtn("Supprimer pour moi","",()=>{bg.remove();delThread(t,false)}),b2,mkBtn("Annuler","",()=>bg.remove()));
+ c.append(h,i,col);bg.append(c);bg.onclick=e=>{if(e.target===bg)bg.remove()};document.body.append(bg);
+}
+async function delThread(t,all){
+ const id=t.id;ls("tk_clr_"+id,Date.now());
+ if(peer&&pair(uid,peer.id)===id)$("back").click();
+ drawThreads();
+ if(!all)return;
+ try{
+  const ms=await readOnce("chats/"+id+"/msgs");
+  await Promise.all(ms.map(d=>{IDB.del(d.id).catch(()=>{});return db.collection("chats/"+id+"/msgs").doc(d.id).delete()}));
+  const rd=await readOnce("reads/"+id+"/by");await Promise.all(rd.map(d=>db.collection("reads/"+id+"/by").doc(d.id).delete()));
+  await db.collection("threads").doc(id).delete();
+ }catch(e){alert("Suppression partielle : "+((e&&e.message)||"réseau"))}
+}
+
+/* ---- shorts (vidéos courtes) ---- */
+const SH_MAX_MB=15,SH_MAX_S=60;
+let shorts=[],starsAll=[],shFilter="all",shInit=false,shBlob=null,shRec=null,shLocal=[],shObs=null,shDelC="",camStream=null,camTimer=null;
+const HASSB=()=>typeof sb!=="undefined";
+const shUrl=p=>sb.storage.from("shorts").getPublicUrl(p).data.publicUrl;
+const vidDur=f=>new Promise(r=>{const v=document.createElement("video");v.preload="metadata";v.onloadedmetadata=()=>{r(v.duration||0);URL.revokeObjectURL(v.src)};v.onerror=()=>r(0);v.src=URL.createObjectURL(f)});
+function buildShortsUI(){
+ const sec=document.createElement("section");sec.id="tab-sh";sec.className="hide";
+ sec.innerHTML=`<div class="row sp" style="margin-bottom:8px"><b style="font-size:18px">🎬 Shorts</b><button class="p" id="shnew">＋ Nouveau short</button></div>
+ <div class="row" id="shtabs" style="margin-bottom:8px;flex-wrap:wrap"><button data-f="all" class="p">Récents</button><button data-f="top">⭐ Top</button><button data-f="mine">Mes shorts</button><button data-f="device">📱 Sur mon appareil</button></div>
+ <div class="mu" id="shmsg" style="margin-bottom:8px"></div>
+ <div id="shform" class="card hide"><input type="text" id="shtitle" maxlength="80" placeholder="Titre du short">
+  <div class="row" style="margin-top:8px;flex-wrap:wrap"><button id="shcam">🎥 Filmer (30 s max)</button><button id="shpick">📁 Choisir une vidéo</button></div>
+  <video id="shprev" playsinline class="hide" style="width:100%;margin-top:8px;border-radius:12px;background:#000;max-height:50vh"></video>
+  <div class="row" style="margin-top:8px"><button class="p" id="shpub">Publier</button><button id="shcancel">Annuler</button></div>
+  <div class="mu" id="shst"></div>
+  <p class="mu">Votre short est enregistré sur votre appareil et partagé avec les autres. Limites : 60 s et 15 Mo.</p></div>
+ <div id="shfeed"></div><input type="file" id="shfile" accept="video/*" class="hide">`;
+ $("app").append(sec);
+ shObs=new IntersectionObserver(es=>es.forEach(e=>{const v=e.target;if(e.isIntersecting&&e.intersectionRatio>=.6){v.muted=true;v.play().catch(()=>{})}else v.pause()}),{threshold:[0,.6]});
+ $("shnew").onclick=()=>{if(!prof){$("shmsg").textContent="Créez d’abord votre profil (Réglages).";return}$("shform").classList.toggle("hide")};
+ $("shcancel").onclick=resetShForm;$("shpick").onclick=()=>$("shfile").click();
+ $("shfile").onchange=async()=>{
+  const f=$("shfile").files[0];$("shfile").value="";if(!f)return;
+  if(f.size>SH_MAX_MB*1048576){$("shst").textContent="Vidéo trop lourde (15 Mo maximum).";return}
+  const dur=await vidDur(f);if(dur>SH_MAX_S){$("shst").textContent="Vidéo trop longue (60 s maximum).";return}
+  $("shst").textContent="";setShBlob(f,dur);
+ };
+ $("shcam").onclick=camToggle;$("shpub").onclick=publishShort;
+ sec.querySelectorAll("#shtabs [data-f]").forEach(b=>b.onclick=()=>{
+  shFilter=b.dataset.f;sec.querySelectorAll("#shtabs [data-f]").forEach(x=>x.classList.toggle("p",x===b));
+  if(shFilter==="device")loadLocal().then(drawShorts);else drawShorts();
+ });
+}
+function setShBlob(b,dur){shBlob={blob:b,dur:Math.round(dur||0)};const p=$("shprev");p.srcObject=null;p.src=URL.createObjectURL(b);p.muted=false;p.controls=true;p.classList.remove("hide")}
+function stopCam(){clearInterval(camTimer);camTimer=null;if(shRec&&shRec.state==="recording"){try{shRec.stop()}catch(e){}}if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}$("shcam").textContent="🎥 Filmer (30 s max)"}
+function resetShForm(){stopCam();shBlob=null;const p=$("shprev");p.srcObject=null;p.removeAttribute("src");p.classList.add("hide");$("shtitle").value="";$("shst").textContent="";$("shform").classList.add("hide")}
+async function camToggle(){
+ if(shRec&&shRec.state==="recording"){shRec.stop();return}
+ if(!(navigator.mediaDevices&&window.MediaRecorder)){$("shst").textContent="Filmer n’est pas pris en charge ici : choisissez une vidéo.";return}
+ try{camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:720},height:{ideal:1280}},audio:true})}catch(e){$("shst").textContent="Caméra ou micro refusé.";return}
+ const p=$("shprev");p.classList.remove("hide");p.srcObject=camStream;p.muted=true;p.controls=false;p.play().catch(()=>{});
+ const mt=["video/webm;codecs=vp8,opus","video/webm","video/mp4"].find(t=>MediaRecorder.isTypeSupported(t))||"";
+ const ch=[],rec=new MediaRecorder(camStream,mt?{mimeType:mt,videoBitsPerSecond:1200000,audioBitsPerSecond:64000}:{videoBitsPerSecond:1200000});shRec=rec;const t0=Date.now();
+ rec.ondataavailable=e=>{if(e.data.size)ch.push(e.data)};
+ rec.onstop=()=>{const dur=(Date.now()-t0)/1000;clearInterval(camTimer);camTimer=null;if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}
+  $("shcam").textContent="🎥 Filmer (30 s max)";const b=new Blob(ch,{type:rec.mimeType||mt||"video/webm"});
+  if(b.size>SH_MAX_MB*1048576){$("shst").textContent="Vidéo trop lourde.";return}setShBlob(b,dur)};
+ rec.start(1000);
+ camTimer=setInterval(()=>{const s=Math.round((Date.now()-t0)/1000);$("shcam").textContent="⏹ Arrêter ("+s+" s)";if(s>=30)rec.stop()},500);
+}
+async function publishShort(){
+ if(!shBlob){$("shst").textContent="Filmez ou choisissez une vidéo.";return}
+ if(!HASSB()||!prof){$("shst").textContent="Connexion et profil requis.";return}
+ const title=$("shtitle").value.trim().slice(0,80)||"Sans titre",type=(shBlob.blob.type||"video/mp4").split(";")[0];
+ const ext=type.includes("webm")?"webm":type.includes("quicktime")?"mov":"mp4";
+ const id="s"+Date.now().toString(36)+Math.random().toString(36).slice(2,5),path=uid+"/"+id+"."+ext,name=prof.dname||prof.pseudo;
+ $("shpub").disabled=true;$("shst").textContent="Envoi en cours…";
+ try{
+  const up=await sb.storage.from("shorts").upload(path,shBlob.blob,{contentType:type,upsert:false});if(up.error)throw up.error;
+  await db.collection("shorts").doc(id).set({uid,pseudo:name,title,path,type,size:shBlob.blob.size,dur:shBlob.dur,ts:Date.now()});
+  await IDB.put("short:"+id,{blob:shBlob.blob,meta:{id,title,pseudo:name,ts:Date.now(),type}}).catch(()=>{});
+  resetShForm();await loadLocal();$("shmsg").textContent="✓ Short publié et enregistré sur votre appareil.";drawShorts();
+ }catch(e){$("shst").textContent="Publication impossible : "+((e&&e.message)||"réseau")}
+ finally{$("shpub").disabled=false}
+}
+async function loadLocal(){try{shLocal=(await IDB.all()).filter(v=>v&&v.meta&&v.blob)}catch(e){shLocal=[]}}
+function initShorts(){
+ if(shInit||!db)return;shInit=true;
+ db.collection("shorts").onSnapshot(s=>{shorts=s.docs.map(d=>({id:d.id,...d.data()}));drawShorts()});
+ db.collection("stars").onSnapshot(s=>{starsAll=s.docs.map(d=>d.data()).filter(x=>x&&x.sid);drawShorts()});
+ loadLocal().then(drawShorts);
+}
+async function toggleStar(sid,has){
+ if(!prof){$("shmsg").textContent="Créez d’abord votre profil.";return}
+ if(has)starsAll=starsAll.filter(x=>!(x.sid===sid&&x.uid===uid));else starsAll.push({sid,uid,ts:Date.now()});drawShorts();
+ try{if(has)await db.collection("stars").doc(sid+"__"+uid).delete();else await db.collection("stars").doc(sid+"__"+uid).set({sid,uid,ts:Date.now()})}catch(e){}
+}
+async function delShort(s,btn){
+ if(shDelC!==s.id){shDelC=s.id;btn.textContent="Confirmer ?";return}shDelC="";
+ try{await sb.storage.from("shorts").remove([s.path]);await db.collection("shorts").doc(s.id).delete();IDB.del("short:"+s.id).catch(()=>{});await loadLocal();drawShorts()}
+ catch(e){$("shmsg").textContent="Suppression impossible."}
+}
+async function saveLocal(s){
+ try{const b=await(await fetch(shUrl(s.path))).blob();await IDB.put("short:"+s.id,{blob:b,meta:{id:s.id,title:s.title,pseudo:s.pseudo,ts:s.ts,type:s.type}});await loadLocal();drawShorts()}
+ catch(e){$("shmsg").textContent="Enregistrement sur l’appareil impossible."}
+}
+async function delLocal(id){try{await IDB.del("short:"+id)}catch(e){}await loadLocal();drawShorts()}
+function drawShorts(){
+ const feed=$("shfeed");if(!feed)return;feed.textContent="";
+ if(!prof)$("shmsg").textContent="Créez votre profil (Réglages) pour publier et noter des shorts.";
+ const cnt={},mine=new Set();for(const s of starsAll){cnt[s.sid]=(cnt[s.sid]||0)+1;if(s.uid===uid)mine.add(s.sid)}
+ const local=new Set(shLocal.map(v=>v.meta.id));let list;
+ if(shFilter==="device")list=shLocal.map(v=>({id:v.meta.id,title:v.meta.title,pseudo:v.meta.pseudo,ts:v.meta.ts,local:v.blob})).sort((a,b)=>b.ts-a.ts);
+ else{list=shorts.slice();if(shFilter==="mine")list=list.filter(s=>s.uid===uid);
+  if(shFilter==="top")list.sort((a,b)=>(cnt[b.id]||0)-(cnt[a.id]||0)||b.ts-a.ts);else list.sort((a,b)=>b.ts-a.ts)}
+ if(!list.length){const e=document.createElement("div");e.className="mu";e.textContent=shFilter==="device"?"Aucun short enregistré sur cet appareil.":"Aucun short pour le moment.";feed.append(e)}
+ for(const s of list){
+  const card=document.createElement("div");card.className="card";
+  const head=document.createElement("div");head.className="row sp";const who=document.createElement("b");who.textContent=(s.rewarded?"🏆 ":"")+(s.pseudo||"?");
+  const dt=document.createElement("span");dt.className="mu";dt.textContent=hm(s.ts);head.append(who,dt);
+  const v=document.createElement("video");v.playsInline=true;v.controls=true;v.loop=true;v.preload="metadata";v.style.cssText="width:100%;max-height:68vh;background:#000;border-radius:12px;margin:8px 0";
+  v.src=s.local?URL.createObjectURL(s.local):(HASSB()?shUrl(s.path):"");shObs.observe(v);
+  const t=document.createElement("div");t.textContent=s.title||"";t.style.whiteSpace="pre-wrap";
+  const acts=document.createElement("div");acts.className="row";acts.style.cssText="margin-top:8px;flex-wrap:wrap";
+  if(s.local)acts.append(mkBtn("🗑 Retirer de l’appareil","",()=>delLocal(s.id)));
+  else{
+   acts.append(mkBtn("⭐ "+(cnt[s.id]||0),mine.has(s.id)?"p":"",()=>toggleStar(s.id,mine.has(s.id))));
+   if(!local.has(s.id))acts.append(mkBtn("💾 Sur mon appareil","",()=>saveLocal(s)));
+   else{const o=document.createElement("span");o.className="mu";o.textContent="💾 enregistré";acts.append(o)}
+   if(s.uid===uid)acts.append(mkBtn("🗑 Supprimer","",ev=>delShort(s,ev.target)));
+  }
+  card.append(head,v,t,acts);feed.append(card);
+ }
+}
+buildShortsUI();
+
 /* navigation */
 function go(t){
  document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("a",x.dataset.t===t));
- for(const k of["tr","ms","pf","ad"]){const e=$("tab-"+k);if(e)e.classList.toggle("hide",k!==t)}
+ for(const k of["tr","ms","sh","pf","ad"]){const e=$("tab-"+k);if(e)e.classList.toggle("hide",k!==t)}
 }
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>go(b.dataset.t));
 paintPav();
