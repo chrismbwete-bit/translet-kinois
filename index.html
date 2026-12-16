@@ -936,7 +936,7 @@ async function delThread(t,all){
 
 /* ---- shorts (vidéos courtes) ---- */
 const SH_MAX_MB=15,SH_MAX_S=60;
-let shorts=[],starsAll=[],shFilter="all",shInit=false,shBlob=null,shRec=null,shLocal=[],shObs=null,shDelC="",camStream=null,camTimer=null;
+let shorts=[],starsAll=[],shFilter="all",shInit=false,shBlob=null,shRec=null,shLocal=[],shObs=null,shDelC="",camStream=null,camTimer=null,shMute=lg("tk_shmute")==="1",shActive=null,shBest=null,shRatios=new Map(),shSig="";
 const HASSB=()=>typeof sb!=="undefined";
 const shUrl=p=>sb.storage.from("shorts").getPublicUrl(p).data.publicUrl;
 const vidDur=f=>new Promise(r=>{const v=document.createElement("video");v.preload="metadata";v.onloadedmetadata=()=>{r(v.duration||0);URL.revokeObjectURL(v.src)};v.onerror=()=>r(0);v.src=URL.createObjectURL(f)});
@@ -951,10 +951,15 @@ function buildShortsUI(){
   <div class="row" style="margin-top:8px"><button class="p" id="shpub">Publier</button><button id="shcancel">Annuler</button></div>
   <div class="mu" id="shst"></div>
   <p class="mu">Votre short est enregistré sur votre appareil et partagé avec les autres. Limites : 60 s et 15 Mo.</p></div>
- <div id="shfeed"></div><input type="file" id="shfile" accept="video/*" class="hide">`;
+ <div id="shfeed" style="height:calc(100vh - 250px);height:calc(100dvh - 250px);min-height:340px;overflow-y:auto;scroll-snap-type:y mandatory;border-radius:14px"></div><input type="file" id="shfile" accept="video/*" class="hide">`;
  $("app").append(sec);
- shObs=new IntersectionObserver(es=>es.forEach(e=>{const v=e.target;if(e.isIntersecting&&e.intersectionRatio>=.6){v.muted=true;v.play().catch(()=>{})}else v.pause()}),{threshold:[0,.6]});
- $("shnew").onclick=()=>{if(!prof){$("shmsg").textContent="Créez d’abord votre profil (Réglages).";return}$("shform").classList.toggle("hide")};
+ shObs=new IntersectionObserver(es=>{
+  for(const e of es)shRatios.set(e.target,e.isIntersecting?e.intersectionRatio:0);
+  let best=null,br=.6;
+  for(const[v,r]of shRatios){if(!document.body.contains(v)){shRatios.delete(v);continue}if(r>=br){best=v;br=r}}
+  shBest=best;if(!document.hidden&&!$("tab-sh").classList.contains("hide"))shActivate(best);
+ },{root:$("shfeed"),threshold:[0,.25,.5,.6,.75,.9,1]});
+ $("shnew").onclick=()=>{if(!prof){$("shmsg").textContent="Créez d’abord votre profil (Réglages).";return}$("shform").classList.toggle("hide");if($("shform").classList.contains("hide"))shResume();else shPauseAll()};
  $("shcancel").onclick=resetShForm;$("shpick").onclick=()=>$("shfile").click();
  $("shfile").onchange=async()=>{
   const f=$("shfile").files[0];$("shfile").value="";if(!f)return;
@@ -1007,7 +1012,7 @@ function initShorts(){
  db.collection("stars").onSnapshot(s=>{starsAll=s.docs.map(d=>d.data()).filter(x=>x&&x.sid);drawShorts()});
  loadLocal().then(drawShorts);
 }
-async function toggleStar(sid,has){
+async function toggleStar(sid){const has=starsAll.some(x=>x.sid===sid&&x.uid===uid);
  if(!prof){$("shmsg").textContent="Créez d’abord votre profil.";return}
  if(has)starsAll=starsAll.filter(x=>!(x.sid===sid&&x.uid===uid));else starsAll.push({sid,uid,ts:Date.now()});drawShorts();
  try{if(has)await db.collection("stars").doc(sid+"__"+uid).delete();else await db.collection("stars").doc(sid+"__"+uid).set({sid,uid,ts:Date.now()})}catch(e){}
@@ -1022,32 +1027,60 @@ async function saveLocal(s){
  catch(e){$("shmsg").textContent="Enregistrement sur l’appareil impossible."}
 }
 async function delLocal(id){try{await IDB.del("short:"+id)}catch(e){}await loadLocal();drawShorts()}
+function shActivate(v){
+ if(shActive===v)return;
+ document.querySelectorAll("#shfeed video").forEach(x=>{if(x!==v)x.pause()});
+ shActive=v;if(!v)return;
+ v.muted=shMute;v.volume=1;
+ const hint=()=>{if(v._hint)v._hint.classList.toggle("hide",!v.muted||shMute)};
+ const p=v.play();
+ if(p&&p.then)p.then(hint).catch(()=>{v.muted=true;v.play().catch(()=>{});hint()});
+}
+function shPauseAll(){shActive=null;document.querySelectorAll("#shfeed video").forEach(v=>v.pause())}
+function shResume(){if(document.hidden||$("tab-sh").classList.contains("hide"))return;shActive=null;shActivate(shBest)}
+function shVis(t){if(t==="sh")shResume();else shPauseAll()}
+document.addEventListener("visibilitychange",()=>{if(document.hidden)shPauseAll();else shResume()});
+document.addEventListener("pointerdown",()=>{if(shActive&&shActive.muted&&!shMute){shActive.muted=false;if(shActive._hint)shActive._hint.classList.add("hide")}},true);
 function drawShorts(){
- const feed=$("shfeed");if(!feed)return;feed.textContent="";
+ const feed=$("shfeed");if(!feed)return;
  if(!prof)$("shmsg").textContent="Créez votre profil (Réglages) pour publier et noter des shorts.";
  const cnt={},mine=new Set();for(const s of starsAll){cnt[s.sid]=(cnt[s.sid]||0)+1;if(s.uid===uid)mine.add(s.sid)}
  const local=new Set(shLocal.map(v=>v.meta.id));let list;
  if(shFilter==="device")list=shLocal.map(v=>({id:v.meta.id,title:v.meta.title,pseudo:v.meta.pseudo,ts:v.meta.ts,local:v.blob})).sort((a,b)=>b.ts-a.ts);
  else{list=shorts.slice();if(shFilter==="mine")list=list.filter(s=>s.uid===uid);
   if(shFilter==="top")list.sort((a,b)=>(cnt[b.id]||0)-(cnt[a.id]||0)||b.ts-a.ts);else list.sort((a,b)=>b.ts-a.ts)}
+ /* même liste : on met seulement les étoiles à jour, sans relancer les vidéos */
+ const sig=shFilter+"|"+local.size+"|"+list.map(s=>s.id+(s.rewarded?"r":"")).join(",");
+ if(sig===shSig&&feed.children.length){
+  feed.querySelectorAll("[data-sid]").forEach(b=>{const id=b.dataset.sid;b.textContent="⭐ "+(cnt[id]||0);b.className=mine.has(id)?"p":""});
+  return;
+ }
+ shSig=sig;const keep=feed.scrollTop;shActive=null;shRatios.clear();feed.textContent="";
  if(!list.length){const e=document.createElement("div");e.className="mu";e.textContent=shFilter==="device"?"Aucun short enregistré sur cet appareil.":"Aucun short pour le moment.";feed.append(e)}
  for(const s of list){
-  const card=document.createElement("div");card.className="card";
+  const card=document.createElement("div");card.className="card";card.style.cssText="height:100%;display:flex;flex-direction:column;scroll-snap-align:start;scroll-snap-stop:always;margin:0 0 12px;box-sizing:border-box";
   const head=document.createElement("div");head.className="row sp";const who=document.createElement("b");who.textContent=(s.rewarded?"🏆 ":"")+(s.pseudo||"?");
   const dt=document.createElement("span");dt.className="mu";dt.textContent=hm(s.ts);head.append(who,dt);
-  const v=document.createElement("video");v.playsInline=true;v.controls=true;v.loop=true;v.preload="metadata";v.style.cssText="width:100%;max-height:68vh;background:#000;border-radius:12px;margin:8px 0";
-  v.src=s.local?URL.createObjectURL(s.local):(HASSB()?shUrl(s.path):"");shObs.observe(v);
+  const vw=document.createElement("div");vw.style.cssText="position:relative;flex:1;min-height:0;margin:8px 0;background:#000;border-radius:12px;overflow:hidden";
+  const v=document.createElement("video");v.playsInline=true;v.setAttribute("playsinline","");v.loop=true;v.preload="auto";v.style.cssText="width:100%;height:100%;object-fit:contain;display:block";
+  v.src=s.local?URL.createObjectURL(s.local):(HASSB()?shUrl(s.path):"");
+  v.onclick=()=>{if(v.paused)v.play().catch(()=>{});else v.pause()};
+  const mb=document.createElement("button");mb.className="shmb";mb.textContent=shMute?"🔇":"🔊";mb.style.cssText="position:absolute;top:8px;right:8px;background:#000a;color:#fff;border-radius:50%;width:38px;height:38px;padding:0";
+  mb.onclick=ev=>{ev.stopPropagation();shMute=!shMute;ls("tk_shmute",shMute?"1":"");document.querySelectorAll(".shmb").forEach(b=>{b.textContent=shMute?"🔇":"🔊"});if(shActive){shActive.muted=shMute;if(shActive._hint)shActive._hint.classList.add("hide")}};
+  const hint=document.createElement("div");hint.className="hide";hint.textContent="🔇 Touchez l’écran pour activer le son";hint.style.cssText="position:absolute;left:0;right:0;bottom:12px;margin:0 auto;width:max-content;max-width:90%;text-align:center;color:#fff;background:#000a;padding:6px 12px;border-radius:14px;font-size:13px;pointer-events:none";
+  v._hint=hint;vw.append(v,mb,hint);shObs.observe(v);
   const t=document.createElement("div");t.textContent=s.title||"";t.style.whiteSpace="pre-wrap";
-  const acts=document.createElement("div");acts.className="row";acts.style.cssText="margin-top:8px;flex-wrap:wrap";
+  const acts=document.createElement("div");acts.className="row";acts.style.cssText="margin-top:4px;flex-wrap:wrap";
   if(s.local)acts.append(mkBtn("🗑 Retirer de l’appareil","",()=>delLocal(s.id)));
   else{
-   acts.append(mkBtn("⭐ "+(cnt[s.id]||0),mine.has(s.id)?"p":"",()=>toggleStar(s.id,mine.has(s.id))));
+   const sb2=mkBtn("⭐ "+(cnt[s.id]||0),mine.has(s.id)?"p":"",()=>toggleStar(s.id));sb2.dataset.sid=s.id;acts.append(sb2);
    if(!local.has(s.id))acts.append(mkBtn("💾 Sur mon appareil","",()=>saveLocal(s)));
    else{const o=document.createElement("span");o.className="mu";o.textContent="💾 enregistré";acts.append(o)}
    if(s.uid===uid)acts.append(mkBtn("🗑 Supprimer","",ev=>delShort(s,ev.target)));
   }
-  card.append(head,v,t,acts);feed.append(card);
+  card.append(head,vw,t,acts);feed.append(card);
  }
+ feed.scrollTop=keep;
 }
 buildShortsUI();
 
@@ -1104,6 +1137,7 @@ async function serverListen(lang,onText,onEnd){
 function go(t){
  document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("a",x.dataset.t===t));
  for(const k of["tr","ms","sh","pf","ad"]){const e=$("tab-"+k);if(e)e.classList.toggle("hide",k!==t)}
+ shVis(t);
 }
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>go(b.dataset.t));
 paintPav();
