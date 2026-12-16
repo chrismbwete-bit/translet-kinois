@@ -30,7 +30,7 @@ h2{border-bottom:3px solid var(--rd);padding-bottom:4px}
 <div id="adm" class="hide">
  <div class="row sp"><h2 style="margin:6px 0">Translet Kinois · Admin</h2><div class="row"><span class="mu" id="who"></span><button id="rf">↻ Actualiser</button><button id="lo">Déconnexion</button></div></div>
  <div class="st"><div><b id="s1">–</b><span class="mu">Utilisateurs</span></div><div><b id="s2">–</b><span class="mu">En ligne</span></div><div><b id="s3">–</b><span class="mu">Bugs ouverts</span></div><div><b id="s4">–</b><span class="mu">Langues ajoutées</span></div></div>
- <div class="row tabs card" style="padding:8px"><button data-t="u" class="a">Utilisateurs</button><button data-t="b">Bugs</button><button data-t="l">Langues</button><button data-t="s">Shorts</button><button data-t="a">Admins</button></div>
+ <div class="row tabs card" style="padding:8px"><button data-t="u" class="a">Utilisateurs</button><button data-t="b">Bugs</button><button data-t="l">Langues</button><button data-t="r">Signalements</button><button data-t="s">Shorts</button><button data-t="a">Admins</button></div>
  <div class="card" id="t-u"><input id="uq" placeholder="Rechercher un utilisateur…" style="margin-bottom:6px"><div id="ul"></div></div>
  <div class="card hide" id="t-b"><select id="bf" style="margin-bottom:6px"><option value="open">Ouverts</option><option value="done">Résolus</option><option value="all">Tous</option></select><div id="bl"></div></div>
  <div class="card hide" id="t-l">
@@ -41,6 +41,7 @@ h2{border-bottom:3px solid var(--rd);padding-bottom:4px}
   <p class="mu">Les nouvelles langues apparaissent dans l'application au prochain chargement. Le code vocal n'active la dictée que si le navigateur gère cette langue.</p>
   <div id="ll"></div>
  </div>
+ <div class="card hide" id="t-r"><div class="mu">Les shorts les plus signalés sont en tête. « Masquer » les retire du fil pour tous ; « sensible » les floute avec un avertissement.</div><div id="rl"></div></div>
  <div class="card hide" id="t-s">
   <select id="sf" style="margin-bottom:6px"><option value="stars">Classement : plus d'étoiles</option><option value="recent">Plus récents</option></select>
   <div class="mu">Les shorts les plus étoilés sont en tête, pour choisir ceux à récompenser.</div>
@@ -66,7 +67,7 @@ const g=id=>document.getElementById(id);
 function h(t,p,...k){const e=document.createElement(t);Object.assign(e,p||{});for(const x of k)e.append(x);return e}
 const list=async c=>{const{data,error}=await sb.from("kv").select("id,data").eq("collection",c);if(error)throw error;return data||[]};
 const fmt=t=>t?new Date(t).toLocaleString("fr-FR"):"–";
-let users=[],bugs=[],langs=[],confirmId="",emails={},presMap={},shortsA=[],starsA=[];
+let users=[],bugs=[],langs=[],confirmId="",emails={},presMap={},shortsA=[],starsA=[],reportsA=[],flagsA=[],commentsA=[],flagMap={};
 
 async function enter(){
  const{data:{user}}=await sb.auth.getUser();if(!user)return;
@@ -83,13 +84,13 @@ g("rf").onclick=load;
 sb.auth.getSession().then(({data})=>{if(data.session)enter()});
 
 async function load(){
- let presA=[];try{[users,bugs,langs,shortsA,starsA,presA]=await Promise.all([list("profiles"),list("bugs"),list("languages"),list("shorts"),list("stars"),list("presence")])}catch(e){alert("Erreur de chargement : "+e.message);return}
- presMap={};presA.forEach(x=>presMap[x.id]=(x.data||{}).seen||0);
+ let presA=[];try{[users,bugs,langs,shortsA,starsA,presA,reportsA,flagsA,commentsA]=await Promise.all([list("profiles"),list("bugs"),list("languages"),list("shorts"),list("stars"),list("presence"),list("reports"),list("modflags"),list("comments")])}catch(e){alert("Erreur de chargement : "+e.message);return}
+ flagMap={};flagsA.forEach(x=>flagMap[x.id]=x.data||{});presMap={};presA.forEach(x=>presMap[x.id]=(x.data||{}).seen||0);
  users.sort((a,b)=>(presMap[b.id]||0)-(presMap[a.id]||0));bugs.sort((a,b)=>(b.data.ts||0)-(a.data.ts||0));
  g("s1").textContent=users.length;g("s2").textContent=users.filter(u=>Date.now()-(presMap[u.id]||0)<75000).length;
  g("s3").textContent=bugs.filter(b=>b.data.status!=="done").length;g("s4").textContent=langs.length;
  try{const{data:em}=await sb.rpc("admin_users");emails={};(em||[]).forEach(x=>emails[x.id]=x.email)}catch(e){}
- drawU();drawB();drawL();drawS();loadAdmins();
+ drawU();drawB();drawL();drawS();drawR();loadAdmins();
 }
 function del(c,id,btn){
  if(confirmId!==c+id){confirmId=c+id;btn.textContent="Confirmer ?";return}
@@ -136,23 +137,60 @@ function drawS(){
  const medals=["🥇","🥈","🥉"];
  l.forEach((s,i)=>{
   const d=s.data;let url="";try{url=sb.storage.from("shorts").getPublicUrl(d.path).data.publicUrl}catch(e){}
-  const rw=h("button",{textContent:d.rewarded?"🏆 Récompensé (retirer)":"🏆 Marquer récompensé"});
-  rw.onclick=async()=>{await sb.from("kv").upsert({collection:"shorts",id:s.id,data:{...d,rewarded:!d.rewarded}});load()};
+  const fl=flagMap[s.id]||{};
+  const rw=h("button",{textContent:fl.rewarded?"🏆 Récompensé (retirer)":"🏆 Marquer récompensé"});
+  rw.onclick=async()=>{await sb.from("kv").upsert({collection:"modflags",id:s.id,data:{...fl,rewarded:!fl.rewarded}});load()};
   const x=h("button",{className:"d",textContent:"Supprimer le short"});x.onclick=()=>delShortA(s,x);
   box.append(h("div",{className:"it"},
    h("div",{className:"row sp"},h("b",{textContent:(g("sf").value==="stars"&&i<3&&s.n>0?medals[i]+" ":"")+"⭐ "+s.n+" · "+(d.title||"Sans titre")}),h("span",{className:"mu",textContent:fmt(d.ts)})),
-   h("div",{className:"mu",textContent:"par "+(d.pseudo||"?")+" · "+Math.round((d.size||0)/1024)+" Ko"+(d.rewarded?" · 🏆":"")}),
+   h("div",{className:"mu",textContent:"par "+(d.pseudo||"?")+" · "+Math.round((d.size||0)/1024)+" Ko"+(fl.rewarded?" · 🏆":"")+(fl.hidden?" · masqué":"")+(fl.sensitive||d.adult?" · sensible":"")}),
    h("video",{src:url,controls:true,preload:"metadata",style:"width:100%;max-height:240px;background:#000;border-radius:10px;margin:6px 0"}),
-   h("div",{className:"row"},rw,x)));
+   h("div",{className:"row"},rw,x),commentsBlock(s)));
  });
  if(!box.children.length)box.append(h("div",{className:"mu",textContent:"Aucun short."}));
 }
 g("sf").onchange=drawS;
+function commentsBlock(s){
+ const cl=commentsA.filter(c=>c.data&&c.data.sid===s.id).sort((a,b)=>(a.data.ts||0)-(b.data.ts||0));
+ const det=h("details",{style:"margin-top:6px"},h("summary",{textContent:"💬 Commentaires ("+cl.length+")"}));
+ for(const c of cl){
+  const x=h("button",{className:"d",textContent:"🗑"});x.onclick=async()=>{await sb.from("kv").delete().eq("collection","comments").eq("id",c.id);load()};
+  det.append(h("div",{className:"row sp it"},h("div",{},h("b",{textContent:(c.data.pseudo||"?")+" "}),h("span",{className:"mu",textContent:fmt(c.data.ts)}),h("div",{textContent:c.data.text||"",style:"white-space:pre-wrap"})),x));
+ }
+ return det;
+}
+const RL={adult:"🔞 Adulte",shock:"😟 Choquant",hate:"🚫 Haine / harcèlement",spam:"📢 Spam",other:"Autre"};
+function drawR(){
+ const box=g("rl");box.textContent="";
+ const by={};for(const r of reportsA){const d=r.data||{};(by[d.sid]=by[d.sid]||[]).push(d)}
+ const ids=Object.keys(by).sort((a,b)=>by[b].length-by[a].length);
+ const rb=document.querySelector('.tabs [data-t="r"]');if(rb)rb.textContent="Signalements"+(ids.length?" ("+ids.length+")":"");
+ for(const sid of ids){
+  const s=shortsA.find(x=>x.id===sid),rs=by[sid],f=flagMap[sid]||{};
+  const reasons={};rs.forEach(r=>{reasons[r.reason]=(reasons[r.reason]||0)+1});
+  const txt=Object.entries(reasons).map(([k,n])=>(RL[k]||k)+" ×"+n).join(" · ");
+  const setFlag=async patch=>{await sb.from("kv").upsert({collection:"modflags",id:sid,data:{...f,...patch}});load()};
+  const b1=h("button",{textContent:f.hidden?"👁 Réafficher":"🙈 Masquer pour tous"});b1.onclick=()=>setFlag({hidden:!f.hidden});
+  const b2=h("button",{textContent:f.sensitive?"Retirer « sensible »":"🔞 Marquer sensible (flou)"});b2.onclick=()=>setFlag({sensitive:!f.sensitive});
+  const b3=h("button",{textContent:"✓ Ignorer les signalements"});b3.onclick=async()=>{await sb.from("kv").delete().eq("collection","reports").like("id",sid+"__%");load()};
+  const acts=h("div",{className:"row",style:"flex-wrap:wrap;margin-top:6px"},b1,b2,b3);
+  if(s){const b4=h("button",{className:"d",textContent:"Supprimer le short"});b4.onclick=()=>delShortA(s,b4);acts.append(b4)}
+  const url=s&&s.data.path?sb.storage.from("shorts").getPublicUrl(s.data.path).data.publicUrl:"";
+  box.append(h("div",{className:"it"},
+   h("div",{className:"row sp"},h("b",{textContent:rs.length+" signalement(s) · "+((s&&s.data.title)||"(short supprimé)")}),h("span",{className:"mu",textContent:s?("par "+(s.data.pseudo||"?")):""})),
+   h("div",{className:"mu",textContent:txt+(f.hidden?" · masqué":"")+(f.sensitive?" · sensible":"")}),
+   url?h("video",{src:url,controls:true,preload:"metadata",style:"width:100%;max-height:240px;background:#000;border-radius:10px;margin:6px 0"}):h("span"),acts));
+ }
+ if(!box.children.length)box.append(h("div",{className:"mu",textContent:"Aucun signalement."}));
+}
 async function delShortA(s,btn){
  if(confirmId!=="sh"+s.id){confirmId="sh"+s.id;btn.textContent="Confirmer ?";return}confirmId="";
  try{
   if(s.data.path)await sb.storage.from("shorts").remove([s.data.path]);
   await sb.from("kv").delete().eq("collection","stars").like("id",s.id+"__%");
+  await sb.from("kv").delete().eq("collection","reports").like("id",s.id+"__%");
+  await sb.from("kv").delete().eq("collection","comments").eq("data->>sid",s.id);
+  await sb.from("kv").delete().eq("collection","modflags").eq("id",s.id);
   const r=await sb.from("kv").delete().eq("collection","shorts").eq("id",s.id);if(r.error)throw r.error;
  }catch(e){alert("Suppression impossible : "+(e.message||e))}
  load();
@@ -189,7 +227,7 @@ g("npb").onclick=async()=>{
 };
 document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{
  document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("a",x===b));
- for(const t of["u","b","l","s","a"])g("t-"+t).classList.toggle("hide",t!==b.dataset.t);
+ for(const t of["u","b","l","r","s","a"])g("t-"+t).classList.toggle("hide",t!==b.dataset.t);
 });
 </script>
 </body>
