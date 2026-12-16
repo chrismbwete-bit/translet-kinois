@@ -936,7 +936,7 @@ async function delThread(t,all){
 
 /* ---- shorts (vidéos courtes) ---- */
 const SH_MAX_MB=15,SH_MAX_S=60;
-let shorts=[],starsAll=[],shFilter="all",shInit=false,shBlob=null,shRec=null,shLocal=[],shObs=null,shDelC="",camStream=null,camTimer=null,shMute=lg("tk_shmute")==="1",shActive=null,shBest=null,shRatios=new Map(),shSig="";
+let shorts=[],starsAll=[],shFilter="all",shInit=false,shBlob=null,shRec=null,shLocal=[],shObs=null,shDelC="",camStream=null,camTimer=null,shMute=lg("tk_shmute")==="1",shActive=null,shBest=null,shRatios=new Map(),shSig="",commentsAll=[],flags={},myReports=new Set();
 const HASSB=()=>typeof sb!=="undefined";
 const shUrl=p=>sb.storage.from("shorts").getPublicUrl(p).data.publicUrl;
 const vidDur=f=>new Promise(r=>{const v=document.createElement("video");v.preload="metadata";v.onloadedmetadata=()=>{r(v.duration||0);URL.revokeObjectURL(v.src)};v.onerror=()=>r(0);v.src=URL.createObjectURL(f)});
@@ -946,11 +946,12 @@ function buildShortsUI(){
  <div class="row" id="shtabs" style="margin-bottom:8px;flex-wrap:wrap"><button data-f="all" class="p">Récents</button><button data-f="top">⭐ Top</button><button data-f="mine">Mes shorts</button><button data-f="device">📱 Sur mon appareil</button></div>
  <div class="mu" id="shmsg" style="margin-bottom:8px"></div>
  <div id="shform" class="card hide"><input type="text" id="shtitle" maxlength="80" placeholder="Titre du short">
+  <label style="margin-top:8px"><input type="checkbox" id="shadult"> 🔞 Contenu pour adultes ou susceptible de choquer</label>
   <div class="row" style="margin-top:8px;flex-wrap:wrap"><button id="shcam">🎥 Filmer (30 s max)</button><button id="shpick">📁 Choisir une vidéo</button></div>
   <video id="shprev" playsinline class="hide" style="width:100%;margin-top:8px;border-radius:12px;background:#000;max-height:50vh"></video>
   <div class="row" style="margin-top:8px"><button class="p" id="shpub">Publier</button><button id="shcancel">Annuler</button></div>
   <div class="mu" id="shst"></div>
-  <p class="mu">Votre short est enregistré sur votre appareil et partagé avec les autres. Limites : 60 s et 15 Mo.</p></div>
+  <p class="mu">Votre short est enregistré sur votre appareil et partagé avec les autres. Limites : 60 s et 15 Mo. Cochez « adultes » si le contenu peut choquer ; les contenus pornographiques, violents ou haineux sont interdits et supprimés.</p></div>
  <div id="shfeed" style="height:calc(100vh - 250px);height:calc(100dvh - 250px);min-height:340px;overflow-y:auto;scroll-snap-type:y mandatory;border-radius:14px"></div><input type="file" id="shfile" accept="video/*" class="hide">`;
  $("app").append(sec);
  shObs=new IntersectionObserver(es=>{
@@ -975,7 +976,7 @@ function buildShortsUI(){
 }
 function setShBlob(b,dur){shBlob={blob:b,dur:Math.round(dur||0)};const p=$("shprev");p.srcObject=null;p.src=URL.createObjectURL(b);p.muted=false;p.controls=true;p.classList.remove("hide")}
 function stopCam(){clearInterval(camTimer);camTimer=null;if(shRec&&shRec.state==="recording"){try{shRec.stop()}catch(e){}}if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}$("shcam").textContent="🎥 Filmer (30 s max)"}
-function resetShForm(){stopCam();shBlob=null;const p=$("shprev");p.srcObject=null;p.removeAttribute("src");p.classList.add("hide");$("shtitle").value="";$("shst").textContent="";$("shform").classList.add("hide")}
+function resetShForm(){stopCam();shBlob=null;const p=$("shprev");p.srcObject=null;p.removeAttribute("src");p.classList.add("hide");$("shtitle").value="";$("shadult").checked=false;$("shst").textContent="";$("shform").classList.add("hide")}
 async function camToggle(){
  if(shRec&&shRec.state==="recording"){shRec.stop();return}
  if(!(navigator.mediaDevices&&window.MediaRecorder)){$("shst").textContent="Filmer n’est pas pris en charge ici : choisissez une vidéo.";return}
@@ -999,7 +1000,7 @@ async function publishShort(){
  $("shpub").disabled=true;$("shst").textContent="Envoi en cours…";
  try{
   const up=await sb.storage.from("shorts").upload(path,shBlob.blob,{contentType:type,upsert:false});if(up.error)throw up.error;
-  await db.collection("shorts").doc(id).set({uid,pseudo:name,title,path,type,size:shBlob.blob.size,dur:shBlob.dur,ts:Date.now()});
+  await db.collection("shorts").doc(id).set({uid,pseudo:name,title,path,type,size:shBlob.blob.size,dur:shBlob.dur,adult:$("shadult").checked,ts:Date.now()});
   await IDB.put("short:"+id,{blob:shBlob.blob,meta:{id,title,pseudo:name,ts:Date.now(),type}}).catch(()=>{});
   resetShForm();await loadLocal();$("shmsg").textContent="✓ Short publié et enregistré sur votre appareil.";drawShorts();
  }catch(e){$("shst").textContent="Publication impossible : "+((e&&e.message)||"réseau")}
@@ -1010,6 +1011,9 @@ function initShorts(){
  if(shInit||!db)return;shInit=true;
  db.collection("shorts").onSnapshot(s=>{shorts=s.docs.map(d=>({id:d.id,...d.data()}));drawShorts()});
  db.collection("stars").onSnapshot(s=>{starsAll=s.docs.map(d=>d.data()).filter(x=>x&&x.sid);drawShorts()});
+ db.collection("comments").onSnapshot(s=>{commentsAll=s.docs.map(d=>({_id:d.id,...d.data()})).filter(c=>c&&c.sid);drawShorts();drawComments()});
+ db.collection("modflags").onSnapshot(s=>{flags={};s.docs.forEach(d=>{flags[d.id]=d.data()||{}});drawShorts()});
+ db.collection("reports").onSnapshot(s=>{myReports=new Set(s.docs.map(d=>d.data()).filter(r=>r&&r.uid===uid).map(r=>r.sid));drawShorts()});
  loadLocal().then(drawShorts);
 }
 async function toggleStar(sid){const has=starsAll.some(x=>x.sid===sid&&x.uid===uid);
@@ -1019,7 +1023,7 @@ async function toggleStar(sid){const has=starsAll.some(x=>x.sid===sid&&x.uid===u
 }
 async function delShort(s,btn){
  if(shDelC!==s.id){shDelC=s.id;btn.textContent="Confirmer ?";return}shDelC="";
- try{await sb.storage.from("shorts").remove([s.path]);await db.collection("shorts").doc(s.id).delete();IDB.del("short:"+s.id).catch(()=>{});await loadLocal();drawShorts()}
+ try{await sb.storage.from("shorts").remove([s.path]);await db.collection("shorts").doc(s.id).delete();for(const c of commentsAll.filter(c=>c.sid===s.id))db.collection("comments").doc(c._id).delete().catch(()=>{});IDB.del("short:"+s.id).catch(()=>{});await loadLocal();drawShorts()}
  catch(e){$("shmsg").textContent="Suppression impossible."}
 }
 async function saveLocal(s){
@@ -1031,6 +1035,7 @@ function shActivate(v){
  if(shActive===v)return;
  document.querySelectorAll("#shfeed video").forEach(x=>{if(x!==v)x.pause()});
  shActive=v;if(!v)return;
+ if(v._locked){v.pause();return}
  v.muted=shMute;v.volume=1;
  const hint=()=>{if(v._hint)v._hint.classList.toggle("hide",!v.muted||shMute)};
  const p=v.play();
@@ -1045,14 +1050,18 @@ function drawShorts(){
  const feed=$("shfeed");if(!feed)return;
  if(!prof)$("shmsg").textContent="Créez votre profil (Réglages) pour publier et noter des shorts.";
  const cnt={},mine=new Set();for(const s of starsAll){cnt[s.sid]=(cnt[s.sid]||0)+1;if(s.uid===uid)mine.add(s.sid)}
+ const ccount={};for(const c of commentsAll)ccount[c.sid]=(ccount[c.sid]||0)+1;
  const local=new Set(shLocal.map(v=>v.meta.id));let list;
  if(shFilter==="device")list=shLocal.map(v=>({id:v.meta.id,title:v.meta.title,pseudo:v.meta.pseudo,ts:v.meta.ts,local:v.blob})).sort((a,b)=>b.ts-a.ts);
  else{list=shorts.slice();if(shFilter==="mine")list=list.filter(s=>s.uid===uid);
   if(shFilter==="top")list.sort((a,b)=>(cnt[b.id]||0)-(cnt[a.id]||0)||b.ts-a.ts);else list.sort((a,b)=>b.ts-a.ts)}
+ list=list.filter(s=>{const f=flags[s.id]||{};return !(myReports.has(s.id)||(f.hidden&&s.uid!==uid))});
+ list.forEach(s=>{const f=flags[s.id]||{};s.rewarded=!!f.rewarded;s.sens=!!(s.adult||f.sensitive)});
  /* même liste : on met seulement les étoiles à jour, sans relancer les vidéos */
- const sig=shFilter+"|"+local.size+"|"+list.map(s=>s.id+(s.rewarded?"r":"")).join(",");
+ const sig=shFilter+"|"+local.size+"|"+list.map(s=>s.id+(s.rewarded?"r":"")+(s.sens?"s":"")).join(",");
  if(sig===shSig&&feed.children.length){
   feed.querySelectorAll("[data-sid]").forEach(b=>{const id=b.dataset.sid;b.textContent="⭐ "+(cnt[id]||0);b.className=mine.has(id)?"p":""});
+  feed.querySelectorAll("[data-cid]").forEach(b=>{b.textContent="💬 "+(ccount[b.dataset.cid]||0)});
   return;
  }
  shSig=sig;const keep=feed.scrollTop;shActive=null;shRatios.clear();feed.textContent="";
@@ -1064,16 +1073,25 @@ function drawShorts(){
   const vw=document.createElement("div");vw.style.cssText="position:relative;flex:1;min-height:0;margin:8px 0;background:#000;border-radius:12px;overflow:hidden";
   const v=document.createElement("video");v.playsInline=true;v.setAttribute("playsinline","");v.loop=true;v.preload="auto";v.style.cssText="width:100%;height:100%;object-fit:contain;display:block";
   v.src=s.local?URL.createObjectURL(s.local):(HASSB()?shUrl(s.path):"");
-  v.onclick=()=>{if(v.paused)v.play().catch(()=>{});else v.pause()};
+  v.onclick=()=>{if(v._locked)return;if(v.paused)v.play().catch(()=>{});else v.pause()};
   const mb=document.createElement("button");mb.className="shmb";mb.textContent=shMute?"🔇":"🔊";mb.style.cssText="position:absolute;top:8px;right:8px;background:#000a;color:#fff;border-radius:50%;width:38px;height:38px;padding:0";
   mb.onclick=ev=>{ev.stopPropagation();shMute=!shMute;ls("tk_shmute",shMute?"1":"");document.querySelectorAll(".shmb").forEach(b=>{b.textContent=shMute?"🔇":"🔊"});if(shActive){shActive.muted=shMute;if(shActive._hint)shActive._hint.classList.add("hide")}};
   const hint=document.createElement("div");hint.className="hide";hint.textContent="🔇 Touchez l’écran pour activer le son";hint.style.cssText="position:absolute;left:0;right:0;bottom:12px;margin:0 auto;width:max-content;max-width:90%;text-align:center;color:#fff;background:#000a;padding:6px 12px;border-radius:14px;font-size:13px;pointer-events:none";
-  v._hint=hint;vw.append(v,mb,hint);shObs.observe(v);
+  v._hint=hint;vw.append(v,mb,hint);
+  if(s.sens&&s.uid!==uid){
+   v._locked=true;v.style.filter="blur(28px)";
+   const ov=document.createElement("div");ov.style.cssText="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#fff;text-align:center;padding:16px;background:#0006;cursor:pointer";
+   const t1=document.createElement("b");t1.textContent="⚠ Contenu sensible";const t2=document.createElement("span");t2.textContent="Adulte ou susceptible de choquer. Touchez pour afficher.";ov.append(t1,t2);
+   ov.onclick=ev=>{ev.stopPropagation();v._locked=false;v.style.filter="";ov.remove();if(shBest===v){shActive=null;shActivate(v)}};vw.append(ov);
+  }
+  shObs.observe(v);
   const t=document.createElement("div");t.textContent=s.title||"";t.style.whiteSpace="pre-wrap";
   const acts=document.createElement("div");acts.className="row";acts.style.cssText="margin-top:4px;flex-wrap:wrap";
   if(s.local)acts.append(mkBtn("🗑 Retirer de l’appareil","",()=>delLocal(s.id)));
   else{
    const sb2=mkBtn("⭐ "+(cnt[s.id]||0),mine.has(s.id)?"p":"",()=>toggleStar(s.id));sb2.dataset.sid=s.id;acts.append(sb2);
+   const cb=mkBtn("💬 "+(ccount[s.id]||0),"",()=>openComments(s));cb.dataset.cid=s.id;acts.append(cb);
+   if(s.uid!==uid)acts.append(mkBtn("🚩 Signaler","",()=>openReport(s)));
    if(!local.has(s.id))acts.append(mkBtn("💾 Sur mon appareil","",()=>saveLocal(s)));
    else{const o=document.createElement("span");o.className="mu";o.textContent="💾 enregistré";acts.append(o)}
    if(s.uid===uid)acts.append(mkBtn("🗑 Supprimer","",ev=>delShort(s,ev.target)));
@@ -1081,6 +1099,61 @@ function drawShorts(){
   card.append(head,vw,t,acts);feed.append(card);
  }
  feed.scrollTop=keep;
+}
+/* ---- commentaires ---- */
+let cmSid=null;
+function openComments(s){
+ closeComments();cmSid=s.id;
+ const bg=document.createElement("div");bg.id="cmsheet";bg.style.cssText="position:fixed;inset:0;z-index:70;background:#000a;display:flex;align-items:flex-end;justify-content:center";
+ const c=document.createElement("div");c.style.cssText="background:var(--card);width:100%;max-width:640px;max-height:80vh;border-radius:18px 18px 0 0;padding:14px;display:flex;flex-direction:column;gap:8px;box-sizing:border-box";
+ const hd=document.createElement("div");hd.className="row sp";const ttl=document.createElement("b");ttl.id="cmtitle";hd.append(ttl,mkBtn("✕","",closeComments));
+ const list=document.createElement("div");list.id="cmlist";list.style.cssText="overflow-y:auto;flex:1;min-height:120px";
+ const row=document.createElement("div");row.className="row";
+ const inp=document.createElement("input");inp.type="text";inp.id="cminp";inp.maxLength=300;inp.placeholder=prof?"Ajouter un commentaire…":"Créez un profil pour commenter";
+ const send=mkBtn("Envoyer","p",()=>sendComment(s));row.append(inp,send);inp.onkeydown=e=>{if(e.key==="Enter")send.click()};
+ c.append(hd,list,row);bg.append(c);bg.onclick=e=>{if(e.target===bg)closeComments()};document.body.append(bg);drawComments();
+}
+function closeComments(){cmSid=null;const e=$("cmsheet");if(e)e.remove()}
+function drawComments(){
+ if(!cmSid||!$("cmlist"))return;
+ const box=$("cmlist");box.textContent="";
+ const l=commentsAll.filter(c=>c.sid===cmSid).sort((a,b)=>a.ts-b.ts);
+ $("cmtitle").textContent="💬 Commentaires ("+l.length+")";
+ if(!l.length){const e=document.createElement("div");e.className="mu";e.textContent="Soyez le premier à commenter.";box.append(e)}
+ for(const c of l){
+  const row=document.createElement("div");row.className="ct";row.style.cursor="default";
+  const mid=document.createElement("div");mid.className="mid";
+  const nm=document.createElement("b");nm.textContent=c.pseudo||"?";const tm=document.createElement("span");tm.className="mu";tm.textContent=" · "+hm(c.ts);
+  const tx=document.createElement("div");tx.textContent=c.text;tx.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere";
+  mid.append(nm,tm,tx);row.append(mid);
+  if(c.uid===uid||c.sowner===uid)row.append(mkBtn("🗑","",()=>db.collection("comments").doc(c._id).delete().catch(()=>{})));
+  box.append(row);
+ }
+ box.scrollTop=box.scrollHeight;
+}
+async function sendComment(s){
+ const inp=$("cminp"),t=(inp.value||"").trim().slice(0,300);
+ if(!prof||!t)return;const ts=Date.now();inp.value="";
+ try{await db.collection("comments").doc("c"+ts.toString(36)+Math.random().toString(36).slice(2,6)).set({sid:s.id,uid,sowner:s.uid||"",pseudo:prof.dname||prof.pseudo,text:t,ts})}
+ catch(e){inp.value=t}
+}
+/* ---- signalement d'un short ---- */
+const REASONS=[["adult","🔞 Contenu pour adultes"],["shock","😟 Choquant ou qui met mal à l’aise (violence…)"],["hate","🚫 Harcèlement ou haine"],["spam","📢 Spam ou arnaque"],["other","Autre"]];
+function openReport(s){
+ const bg=document.createElement("div");bg.style.cssText="position:fixed;inset:0;z-index:70;background:#000b;display:flex;align-items:center;justify-content:center;padding:20px";
+ const c=document.createElement("div");c.className="card";c.style.cssText="max-width:380px;width:100%;margin:0";
+ const h=document.createElement("b");h.textContent="Signaler ce short";
+ const p=document.createElement("p");p.className="mu";p.textContent="Choisissez la raison. Un administrateur examinera le signalement, et ce short sera masqué pour vous.";
+ const col=document.createElement("div");col.style.cssText="display:flex;flex-direction:column;gap:8px";
+ for(const[k,l]of REASONS)col.append(mkBtn(l,"",()=>{bg.remove();sendReport(s,k)}));
+ col.append(mkBtn("Annuler","",()=>bg.remove()));
+ c.append(h,p,col);bg.append(c);bg.onclick=e=>{if(e.target===bg)bg.remove()};document.body.append(bg);
+}
+async function sendReport(s,reason){
+ if(!prof){$("shmsg").textContent="Créez d’abord votre profil.";return}
+ myReports.add(s.id);shSig="";drawShorts();
+ try{await db.collection("reports").doc(s.id+"__"+uid).set({sid:s.id,uid,reason,ts:Date.now()});$("shmsg").textContent="✓ Merci, signalement envoyé. Ce short est masqué pour vous."}
+ catch(e){myReports.delete(s.id);shSig="";drawShorts();$("shmsg").textContent="Signalement impossible, réessayez."}
 }
 buildShortsUI();
 
