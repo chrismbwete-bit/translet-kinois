@@ -36,13 +36,14 @@ Deno.serve(async (req) => {
           ? [{ text: String(prompt).slice(0, 2000) }, { inline_data: { mime_type: mime ?? "audio/wav", data: audio } }]
           : [{ text: String(prompt).slice(0, 8000) }] }],
         generationConfig: audio
-          ? { temperature: 0, maxOutputTokens: 1024 }
-          : { temperature: 0, maxOutputTokens: 4096, responseMimeType: "application/json" },
+          ? { temperature: 0, maxOutputTokens: 2048, ...(/2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}) }
+          : { temperature: 0, maxOutputTokens: 8192, responseMimeType: "application/json", ...(/2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}) },
       }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return json({ error: j?.error?.message ?? `Gemini ${r.status}` }, 502);
     const text = (j?.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? "").join("");
+    if (!text && !audio) return json({ error: "Gemini : " + (j?.promptFeedback?.blockReason ?? j?.candidates?.[0]?.finishReason ?? "réponse vide") }, 502);
     return json({ text });
   } catch (e) {
     return json({ error: String(e) }, 500);
