@@ -81,7 +81,7 @@ header{border-bottom:3px solid var(--rd);margin-bottom:10px}nav{border-top:2px s
 
 <!-- C. Liste des chats -->
 <section id="tab-ms" class="hide">
- <div id="msguest" class="card hide"><b>Inscription / Connexion</b><p class="mu">Créez votre profil (pseudo, langue principale) pour discuter avec d’autres utilisateurs.</p><button class="p" id="tosign" style="width:100%">Créer mon compte</button></div>
+ <div id="msguest" class="card hide"><b>Inscription / Connexion</b><p class="mu" id="msgtxt"></p><button class="p" id="tosign" style="width:100%"></button></div>
  <div id="mslist">
   <div class="card">
    <div class="row sp"><b>Conversations</b><button class="p" id="newchat">＋ Nouveau chat</button></div>
@@ -137,7 +137,7 @@ header{border-bottom:3px solid var(--rd);margin-bottom:10px}nav{border-top:2px s
  <label><input type="checkbox" id="ne"> Par e-mail</label>
  <label><input type="checkbox" id="ns"> Par SMS, au numéro de mon profil</label>
  <div class="mu" id="nst"></div></div>
- <div class="card"><b>Compte</b><p class="mu">Connecté avec Supabase.</p><button id="out2" style="width:100%;margin-bottom:8px">Se déconnecter</button>
+ <div class="card"><b>Compte</b><p class="mu" id="acctxt"></p><button class="p" id="loginbtn" style="width:100%;margin-bottom:8px">Se connecter / Créer un compte</button><button id="out2" style="width:100%;margin-bottom:8px">Se déconnecter</button>
   <button id="del" class="hide" style="width:100%">Supprimer mon compte</button></div>
 </section>
 </div>
@@ -154,11 +154,11 @@ header{border-bottom:3px solid var(--rd);margin-bottom:10px}nav{border-top:2px s
  <button data-t="pf">⚙️<br>Réglages</button>
 </nav>
 
-<div id="auth" style="position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px">
-<div class="card" style="width:100%;max-width:380px"><h1>Translet <span>Kinois</span></h1><p class="mu">Connectez-vous pour discuter et traduire.</p>
+<div id="auth" class="hide" style="position:fixed;inset:0;z-index:90;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px">
+<div class="card" style="width:100%;max-width:380px"><h1>Translet <span>Kinois</span></h1><p class="mu" id="areason">Connectez-vous ou créez un compte.</p>
 <input type="text" id="ae" placeholder="E-mail" autocomplete="email" style="margin-bottom:8px"><input type="text" id="ap" placeholder="Mot de passe (6 caractères min.)" autocomplete="current-password" style="-webkit-text-security:disc;margin-bottom:10px">
 <div class="row"><button class="p" id="ain" style="flex:1">Se connecter</button><button id="aup" style="flex:1">Créer un compte</button></div>
-<button id="aan" style="width:100%;margin-top:8px">Continuer sans compte</button><button id="aforgot" style="width:100%;margin-top:8px;background:none;color:var(--pr)">Mot de passe oublié ?</button>
+<button id="aan" style="width:100%;margin-top:8px">Annuler</button><button id="aforgot" style="width:100%;margin-top:8px;background:none;color:var(--pr)">Mot de passe oublié ?</button>
 <div id="rec" class="hide" style="margin-top:8px"><div class="mu">Entrez le code reçu par e-mail et choisissez un nouveau mot de passe.</div>
 <input type="text" id="rc" inputmode="numeric" maxlength="8" placeholder="Code reçu par e-mail" autocomplete="one-time-code" style="margin:8px 0">
 <input type="text" id="rp" placeholder="Nouveau mot de passe (6 caractères min.)" autocomplete="new-password" style="-webkit-text-security:disc;margin-bottom:8px">
@@ -169,14 +169,15 @@ header{border-bottom:3px solid var(--rd);margin-bottom:10px}nav{border-top:2px s
 const SB_URL="https://mifbkqeoeoeusejmgcrk.supabase.co",SB_KEY="sb_publishable_znrEnsO2YyzxsR5gBGrObQ_IAuOo05E";
 const sb=supabase.createClient(SB_URL,SB_KEY);const g=id=>document.getElementById(id);
 let ready;const sess=new Promise(r=>ready=r);
+function openLogin(reason){g("areason").textContent=reason||"Connectez-vous ou créez un compte.";g("am").textContent="";g("auth").classList.remove("hide");setTimeout(()=>{try{g("ae").focus()}catch(e){}},50)}
 async function authDo(k){
  const e=g("ae").value.trim(),p=g("ap").value;let r;
  try{r=k==="up"?await sb.auth.signUp({email:e,password:p}):k==="in"?await sb.auth.signInWithPassword({email:e,password:p}):await sb.auth.signInAnonymously()}catch(x){g("am").textContent="Erreur réseau.";return}
  if(r.error){g("am").textContent=r.error.message;return}
  if(!r.data.session){g("am").textContent="Compte créé. Confirmez votre e-mail, puis connectez-vous.";return}
- g("auth").remove();ready();
+ location.reload();
 }
-g("ain").onclick=()=>authDo("in");g("aup").onclick=()=>authDo("up");g("aan").onclick=()=>authDo("an");
+g("ain").onclick=()=>authDo("in");g("aup").onclick=()=>authDo("up");g("aan").onclick=()=>g("auth").classList.add("hide");
 g("aforgot").onclick=async()=>{
  const e=g("ae").value.trim(),b=g("aforgot");
  if(!e){g("am").textContent="Saisissez d’abord votre e-mail.";return}
@@ -196,10 +197,10 @@ g("rok2").onclick=async()=>{
   if(r.error){g("am").textContent="Code invalide ou expiré.";return}
   r=await sb.auth.updateUser({password:np});
   if(r.error){g("am").textContent=r.error.message;return}
-  g("auth").remove();ready();
+  location.reload();
  }catch(x){g("am").textContent="Erreur réseau."}
 };
-sb.auth.getSession().then(({data})=>{if(data.session){g("auth").remove();ready()}});
+ready();
 g("out2").onclick=()=>sb.auth.signOut().then(()=>location.reload());
 const put=(c,id,d)=>sb.from("kv").upsert({collection:c,id,data:d}).then(r=>{if(r.error)throw r.error});
 const DB={collection(c){
@@ -218,10 +219,11 @@ const DB={collection(c){
  }}};
 window.claude={use:async n=>{
  await sess;
- if(n==="user"){const u0=async()=>((await sb.auth.getUser()).data.user||{}).id||null;return{id:u0,isOwner:async()=>{const u=await u0();if(!u)return false;const{data}=await sb.from("kv").select("id").eq("collection","admins").eq("id",u).maybeSingle();return !!data}}}
+ if(n==="user"){const u0=async()=>{const{data:{session}}=await sb.auth.getSession();const u=session&&session.user;return u&&!u.is_anonymous?u.id:null};return{id:u0,isOwner:async()=>{const u=await u0();if(!u)return false;const{data}=await sb.from("kv").select("id").eq("collection","admins").eq("id",u).maybeSingle();return !!data}}}
  if(n==="db")return DB;
  if(n==="sample")return async prompt=>{
-  const{data:{session}}=await sb.auth.getSession();
+  let{data:{session}}=await sb.auth.getSession();
+  if(!session){try{await sb.auth.signInAnonymously();session=(await sb.auth.getSession()).data.session}catch(e){}}
   let r=null;
   try{r=await fetch("/api/translate",{method:"POST",headers:{"content-type":"application/json",Authorization:"Bearer "+(session?session.access_token:"")},body:JSON.stringify({prompt})})}catch(e){r=null}
   if(r&&r.status!==404){
@@ -255,9 +257,16 @@ $("tl").add(new Option("Auto (langue du destinataire)","auto"));for(const k in L
  try{user=await claude.use("user");uid=user?await user.id():null}catch(e){}
  if(!sample)$("stat").textContent="La traduction n’est pas disponible dans cette vue.";
 
- if(db&&uid){db.collection("languages").onSnapshot(sn=>addLangs(sn.docs.map(d=>d.data())));loadProfile()}else showGuest();
+ if(db){initShorts();db.collection("languages").onSnapshot(sn=>addLangs(sn.docs.map(d=>d.data())))}
+ if(db&&uid)loadProfile();else showGuest();
 })();
-function showGuest(){$("msguest").classList.toggle("hide",!!prof);$("mslist").classList.toggle("hide",!prof)}
+function showGuest(){
+ $("msguest").classList.toggle("hide",!!prof);$("mslist").classList.toggle("hide",!prof);
+ $("msgtxt").textContent=uid?"Créez votre profil (pseudo, langue principale) pour discuter avec d’autres personnes.":"Connectez-vous ou créez un compte pour discuter avec d’autres personnes. Vous pouvez déjà traduire et regarder les shorts sans compte.";
+ $("tosign").textContent=uid?"Créer mon profil":"Se connecter / Créer un compte";
+ $("loginbtn").classList.toggle("hide",!!uid);$("out2").classList.toggle("hide",!uid);
+ $("acctxt").textContent=uid?"Connecté.":"Vous n’êtes pas connecté : traduction et shorts disponibles sans compte.";
+}
 
 const GLOSS=[
  ["mbote","Lingala et Kikongo : « mbote » = bonjour / salut"],
@@ -331,7 +340,7 @@ async function doTr(){
  const t=$("in").value.trim();if(!t)return;$("stat").textContent="Traduction en cours…";
  try{lastOut=await tr(t,$("src").value,$("dst").value);$("out").textContent=lastOut;$("stat").textContent="";
   if(S.auto&&!speak(lastOut,$("dst").value))$("stat").textContent="Voix non disponible pour "+L[$("dst").value][0]+"."}
- catch(e){$("stat").textContent="Échec de la traduction : "+((e&&e.message)||"erreur inconnue")}
+ catch(e){const m=(e&&e.message)||"erreur inconnue";$("stat").textContent="Échec de la traduction : "+m;if(/non connect/i.test(m))openLogin("Connectez-vous pour utiliser la traduction.")}
 }
 $("go").onclick=doTr;
 $("clr").onclick=()=>{$("in").value="";$("out").textContent="La traduction apparaîtra ici.";lastOut="";$("stat").textContent=""};
@@ -377,7 +386,7 @@ async function loadProfile(){
 }
 $("save").onclick=async()=>{
  const p=$("pseudo").value.trim();
- if(!db||!uid){$("pfs").textContent="Connexion requise pour créer un compte.";return}
+ if(!db||!uid){openLogin("Connectez-vous ou créez un compte pour enregistrer votre profil.");return}
  if(p.length<2){$("pfs").textContent="Pseudo trop court.";return}
  if(profErr){await loadProfile();if(profErr){$("pfs").textContent="Réseau instable : vos données n’ont pas été modifiées. Réessayez.";return}}
  $("save").disabled=true;
@@ -400,7 +409,7 @@ $("del").onclick=async()=>{
  $("del").dataset.c="";$("del").textContent="Supprimer mon compte";
 };
 $("pseudo").oninput=paintPav;
-$("tosign").onclick=()=>go("pf");
+$("tosign").onclick=()=>{if(!uid)openLogin("Connectez-vous pour discuter avec d’autres personnes.");else go("pf")};
 
 /* ---- C. liste des chats ---- */
 const pair=(a,b)=>[a,b].sort().join("_").replace(/[^\w.-]/g,"");
@@ -960,7 +969,7 @@ function buildShortsUI(){
   for(const[v,r]of shRatios){if(!document.body.contains(v)){shRatios.delete(v);continue}if(r>=br){best=v;br=r}}
   shBest=best;if(!document.hidden&&!$("tab-sh").classList.contains("hide"))shActivate(best);
  },{root:$("shfeed"),threshold:[0,.25,.5,.6,.75,.9,1]});
- $("shnew").onclick=()=>{if(!prof){$("shmsg").textContent="Créez d’abord votre profil (Réglages).";return}$("shform").classList.toggle("hide");if($("shform").classList.contains("hide"))shResume();else shPauseAll()};
+ $("shnew").onclick=()=>{if(!uid){openLogin("Connectez-vous pour publier un short.");return}if(!prof){$("shmsg").textContent="Créez d’abord votre profil (Réglages).";return}$("shform").classList.toggle("hide");if($("shform").classList.contains("hide"))shResume();else shPauseAll()};
  $("shcancel").onclick=resetShForm;$("shpick").onclick=()=>$("shfile").click();
  $("shfile").onchange=async()=>{
   const f=$("shfile").files[0];$("shfile").value="";if(!f)return;
@@ -1017,7 +1026,7 @@ function initShorts(){
  loadLocal().then(drawShorts);
 }
 async function toggleStar(sid){const has=starsAll.some(x=>x.sid===sid&&x.uid===uid);
- if(!prof){$("shmsg").textContent="Créez d’abord votre profil.";return}
+ if(!uid){openLogin("Connectez-vous pour mettre une étoile.");return}if(!prof){$("shmsg").textContent="Créez d’abord votre profil.";return}
  if(has)starsAll=starsAll.filter(x=>!(x.sid===sid&&x.uid===uid));else starsAll.push({sid,uid,ts:Date.now()});drawShorts();
  try{if(has)await db.collection("stars").doc(sid+"__"+uid).delete();else await db.collection("stars").doc(sid+"__"+uid).set({sid,uid,ts:Date.now()})}catch(e){}
 }
@@ -1048,7 +1057,7 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden)shPauseAll(
 document.addEventListener("pointerdown",()=>{if(shActive&&shActive.muted&&!shMute){shActive.muted=false;if(shActive._hint)shActive._hint.classList.add("hide")}},true);
 function drawShorts(){
  const feed=$("shfeed");if(!feed)return;
- if(!prof)$("shmsg").textContent="Créez votre profil (Réglages) pour publier et noter des shorts.";
+ if(!prof)$("shmsg").textContent=uid?"Créez votre profil (Réglages) pour publier et noter des shorts.":"Vous regardez sans compte. Connectez-vous pour mettre des étoiles, commenter ou publier.";
  const cnt={},mine=new Set();for(const s of starsAll){cnt[s.sid]=(cnt[s.sid]||0)+1;if(s.uid===uid)mine.add(s.sid)}
  const ccount={};for(const c of commentsAll)ccount[c.sid]=(ccount[c.sid]||0)+1;
  const local=new Set(shLocal.map(v=>v.meta.id));let list;
@@ -1109,7 +1118,7 @@ function openComments(s){
  const hd=document.createElement("div");hd.className="row sp";const ttl=document.createElement("b");ttl.id="cmtitle";hd.append(ttl,mkBtn("✕","",closeComments));
  const list=document.createElement("div");list.id="cmlist";list.style.cssText="overflow-y:auto;flex:1;min-height:120px";
  const row=document.createElement("div");row.className="row";
- const inp=document.createElement("input");inp.type="text";inp.id="cminp";inp.maxLength=300;inp.placeholder=prof?"Ajouter un commentaire…":"Créez un profil pour commenter";
+ const inp=document.createElement("input");inp.type="text";inp.id="cminp";inp.maxLength=300;inp.placeholder=uid?(prof?"Ajouter un commentaire…":"Créez un profil pour commenter"):"Connectez-vous pour commenter";inp.onfocus=()=>{if(!uid){inp.blur();openLogin("Connectez-vous pour commenter.")}};
  const send=mkBtn("Envoyer","p",()=>sendComment(s));row.append(inp,send);inp.onkeydown=e=>{if(e.key==="Enter")send.click()};
  c.append(hd,list,row);bg.append(c);bg.onclick=e=>{if(e.target===bg)closeComments()};document.body.append(bg);drawComments();
 }
@@ -1133,7 +1142,7 @@ function drawComments(){
 }
 async function sendComment(s){
  const inp=$("cminp"),t=(inp.value||"").trim().slice(0,300);
- if(!prof||!t)return;const ts=Date.now();inp.value="";
+ if(!uid){openLogin("Connectez-vous pour commenter.");return}if(!prof||!t)return;const ts=Date.now();inp.value="";
  try{await db.collection("comments").doc("c"+ts.toString(36)+Math.random().toString(36).slice(2,6)).set({sid:s.id,uid,sowner:s.uid||"",pseudo:prof.dname||prof.pseudo,text:t,ts})}
  catch(e){inp.value=t}
 }
@@ -1150,11 +1159,12 @@ function openReport(s){
  c.append(h,p,col);bg.append(c);bg.onclick=e=>{if(e.target===bg)bg.remove()};document.body.append(bg);
 }
 async function sendReport(s,reason){
- if(!prof){$("shmsg").textContent="Créez d’abord votre profil.";return}
+ if(!uid){openLogin("Connectez-vous pour signaler un short.");return}if(!prof){$("shmsg").textContent="Créez d’abord votre profil.";return}
  myReports.add(s.id);shSig="";drawShorts();
  try{await db.collection("reports").doc(s.id+"__"+uid).set({sid:s.id,uid,reason,ts:Date.now()});$("shmsg").textContent="✓ Merci, signalement envoyé. Ce short est masqué pour vous."}
  catch(e){myReports.delete(s.id);shSig="";drawShorts();$("shmsg").textContent="Signalement impossible, réessayez."}
 }
+$("loginbtn").onclick=()=>openLogin("Connectez-vous ou créez un compte.");
 buildShortsUI();
 
 /* ---- reconnaissance vocale universelle : navigateur, sinon transcription par le serveur ---- */
@@ -1172,7 +1182,7 @@ function wavB64(f32,sr){
 async function asr(b64,lang){
  const prompt="Transcris fidèlement cet enregistrement audio. Langue parlée : "+N[lang]+". Écris uniquement les mots prononcés, dans cette langue, sans traduire, sans commentaire, sans guillemets. S’il n’y a aucune parole audible, réponds par une chaîne vide.";
  const body={audio:b64,mime:"audio/wav",prompt};
- const{data:{session}}=await sb.auth.getSession();let r=null;
+ let{data:{session}}=await sb.auth.getSession();if(!session){try{await sb.auth.signInAnonymously();session=(await sb.auth.getSession()).data.session}catch(e){}}let r=null;
  try{r=await fetch("/api/transcribe",{method:"POST",headers:{"content-type":"application/json",Authorization:"Bearer "+(session?session.access_token:"")},body:JSON.stringify(body)})}catch(e){r=null}
  if(r&&r.status!==404){const j=await r.json().catch(()=>({}));if(!r.ok||j.error)throw new Error(j.error||("erreur "+r.status));return(j.text||"").trim()}
  const{data,error}=await sb.functions.invoke("translate",{body});
