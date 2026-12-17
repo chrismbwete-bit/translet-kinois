@@ -124,6 +124,7 @@ header{border-bottom:3px solid var(--rd);margin-bottom:10px}nav{border-top:2px s
   <label class="mu">Vitesse de lecture <span id="rv"></span></label><input type="range" id="rate" min="0.6" max="1.4" step="0.1" style="width:100%">
   <label class="mu">Voix</label><select id="voice"><option value="">Par défaut</option></select>
  </div>
+ <div class="card"><b>🔧 Diagnostic</b><p class="mu">Teste la connexion, le micro, la traduction, la transcription, les notifications et les appels.</p><button id="diagbtn" style="width:100%">Lancer le diagnostic</button><div id="diagout" class="mu" style="white-space:pre-wrap;margin-top:8px"></div></div>
  <div class="card"><b>Stockage sur cet appareil</b><p class="mu">Photos, fichiers et vocaux sont enregistrés dans la mémoire de votre téléphone ou de votre navigateur. Le serveur ne les garde que le temps de la livraison.</p><div id="stinfo" class="mu"></div><button id="stclr" style="width:100%;margin-top:8px">Vider les fichiers de cet appareil</button></div>
  <div class="card"><b>Données</b>
   <label><input type="checkbox" id="save3g"> Économie de données (audio plus compact)</label>
@@ -322,7 +323,7 @@ async function listen(lang,onText,onEnd){
  if(SR&&L[lang][1]&&!srBroken){
   const r=new SR();r.lang=L[lang][1];r.interimResults=true;r.continuous=true;let got=false,failed=false;
   r.onresult=e=>{let t="";for(const x of e.results)t+=x[0].transcript;if(t)got=true;onText(t)};
-  r.onerror=ev=>{if(["network","service-not-allowed","language-not-supported","audio-capture"].includes(ev.error)&&!got){failed=true;srBroken=true}};
+  r.onerror=ev=>{if(["network","service-not-allowed","not-allowed","language-not-supported","audio-capture"].includes(ev.error)&&!got){failed=true;srBroken=true}};
   r.onend=()=>{rec=null;if(failed&&!got){serverListen(lang,onText,onEnd).then(ok=>{if(!ok)onEnd()});return}onEnd()};
   try{r.start();rec={stop:()=>r.stop()};return true}catch(e){srBroken=true}
  }
@@ -332,9 +333,9 @@ async function listen(lang,onText,onEnd){
 /* ---- A. traduction ---- */
 let lastOut="";
 $("mic").onclick=async()=>{
- if(rec){rec.stop();return}
+ if(rec){rec.stop();$("mic").classList.remove("on");$("micnote").textContent="Fin de l’écoute…";return}
  const ok=await listen($("src").value,t=>{$("in").value=t},()=>{$("mic").classList.remove("on");if($("in").value.trim())doTr()});
- if(ok)$("mic").classList.add("on");else $("micnote").textContent="Reconnaissance vocale indisponible pour "+L[$("src").value][0]+" ici : écrivez votre texte.";
+ if(ok)$("mic").classList.add("on");else if(!$("micnote").textContent.includes("Micro refusé"))$("micnote").textContent="Reconnaissance vocale indisponible pour "+L[$("src").value][0]+" ici : écrivez votre texte.";
 };
 async function doTr(){
  const t=$("in").value.trim();if(!t)return;$("stat").textContent="Traduction en cours…";
@@ -381,7 +382,7 @@ async function loadProfile(){
   if(s.exists){const p=s.data();fillProf(p);ls(ck,JSON.stringify(p))}
   else if(cached){prof=null;try{localStorage.removeItem(ck)}catch(e){}}
  }catch(e){profErr=true}
- paintPav();showGuest();loadPriv();subscribePush();
+ paintPav();showGuest();loadPriv();subscribePush();pushBanner();
  if(prof){watch();startPing();initCalls();initShorts()}
 }
 $("save").onclick=async()=>{
@@ -844,8 +845,15 @@ async function startCall(){
 }
 function initCalls(){
  if(callsInit)return;callsInit=true;getIce();
- db.collection("calls").onSnapshot(s=>{
-  for(const d of s.docs){
+ db.collection("calls").onSnapshot(s=>handleCalls(s.docs));
+ addEventListener("online",checkCalls);addEventListener("pageshow",checkCalls);addEventListener("focus",checkCalls);
+ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkCalls()});
+ if("serviceWorker"in navigator)navigator.serviceWorker.addEventListener("message",e=>{if(e.data&&e.data.type==="check-calls")checkCalls()});
+ checkCalls();
+}
+async function checkCalls(){if(!db||!uid)return;try{handleCalls(await readOnce("calls"))}catch(e){}}
+function handleCalls(docs){
+  for(const d of docs){
    const c=d.data();if(!c)continue;
    if(call&&d.id===call.pairId&&c.cid===call.cid&&["ended","declined","missed"].includes(c.state)){
     $("vnote").textContent=c.state==="declined"?"Appel refusé.":c.state==="missed"?"Appel manqué.":"Appel terminé.";endCall(false);continue;
@@ -861,7 +869,6 @@ function initCalls(){
     call.to=setTimeout(()=>{if(call&&call.role==="callee"&&call.state==="ringing")endCall(false)},61000);
    }
   }
- });
 }
 $("callbtn").onclick=startCall;
 $("callacc").onclick=async()=>{
@@ -891,11 +898,14 @@ function groupedNotif(){
 const u8=b=>{const p="=".repeat((4-b.length%4)%4),r=atob((b+p).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from([...r].map(c=>c.charCodeAt(0)))};
 async function subscribePush(){
  try{
-  if(!VAPID_PUBLIC||!("serviceWorker"in navigator)||!("PushManager"in window)||typeof sb==="undefined"||!uid)return;
+  if(!("serviceWorker"in navigator)||!("PushManager"in window)||typeof sb==="undefined"||!uid)return;
   if(!("Notification"in window)||Notification.permission!=="granted")return;
+  let key=VAPID_PUBLIC;
+  if(!key){const r=await fetch("/api/vapid");if(!r.ok)return;key=(await r.json()).publicKey}
+  if(!key)return;
   const reg=await navigator.serviceWorker.ready;
   let sub=await reg.pushManager.getSubscription();
-  if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:u8(VAPID_PUBLIC)});
+  if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:u8(key)});
   await sb.from("push_subs").upsert({endpoint:sub.endpoint,uid,sub:sub.toJSON()});
  }catch(e){}
 }
@@ -1193,7 +1203,7 @@ async function asr(b64,lang){
 async function serverListen(lang,onText,onEnd){
  const AC=window.AudioContext||window.webkitAudioContext;
  if(typeof sb==="undefined"||!(navigator.mediaDevices&&AC))return false;
- let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}catch(e){return false}
+ let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}catch(e){const n=$("micnote");if(n)n.textContent="Micro refusé ou indisponible : autorisez le micro dans les réglages du navigateur.";return false}
  const ac=new AC();try{await ac.resume()}catch(e){}
  const src=ac.createMediaStreamSource(stream),sp=ac.createScriptProcessor(4096,1,1),SEG=ac.sampleRate*4,note=$("micnote"),n0=note?note.textContent:"";
  let parts=[],len=0,acc="",stopped=false,pending=0,err="",ended=false;
@@ -1203,7 +1213,7 @@ async function serverListen(lang,onText,onEnd){
   if(!len)return;const f=mergeF32(parts,len);parts=[];len=0;
   let e=0;for(let i=0;i<f.length;i+=16)e+=f[i]*f[i];if(Math.sqrt(e/(f.length/16))<0.006)return;
   pending++;
-  try{const t=await asr(wavB64(f,ac.sampleRate),lang);if(t){acc+=(acc?" ":"")+t;onText(acc)}}catch(x){err=(x&&x.message)||"erreur"}
+  try{const t=await withTimeout(asr(wavB64(f,ac.sampleRate),lang),25000);if(t){acc+=(acc?" ":"")+t;onText(acc);err=""}}catch(x){err=(x&&x.message)||"erreur";if(note)note.textContent="⚠ Transcription impossible : "+err}
   finally{pending--;if(stopped&&pending===0)finish()}
  };
  sp.onaudioprocess=ev=>{if(stopped)return;parts.push(new Float32Array(ev.inputBuffer.getChannelData(0)));len+=parts[parts.length-1].length;if(len>=SEG)flush()};
@@ -1215,6 +1225,30 @@ async function serverListen(lang,onText,onEnd){
  }};
  return true;
 }
+
+/* ---- notifications : bannière, diagnostic ---- */
+const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error("délai dépassé")),ms))]);
+function pushBanner(){
+ if(!uid||!prof||!("Notification"in window)||Notification.permission!=="default"||lg("tk_pushdis")||$("pushbar"))return;
+ const b=document.createElement("div");b.id="pushbar";b.className="card";b.style.cssText="display:flex;gap:8px;align-items:center;flex-wrap:wrap";
+ const t=document.createElement("span");t.style.flex="1";t.textContent="🔔 Activez les notifications pour recevoir les appels et messages même quand l’application est fermée.";
+ b.append(t,mkBtn("Activer","p",async()=>{try{await Notification.requestPermission()}catch(e){}b.remove();notifSt();subscribePush()}),mkBtn("Plus tard","",()=>{ls("tk_pushdis","1");b.remove()}));
+ $("app").insertBefore(b,document.querySelector("header").nextSibling);
+}
+async function runDiag(){
+ const out=$("diagout"),lines=[],add=(ok,t)=>{lines.push((ok?"✅ ":"❌ ")+t);out.textContent=lines.join("\n")};
+ out.textContent="Diagnostic en cours…";
+ try{const{data:{session}}=await sb.auth.getSession();add(!!session,"Session : "+(session?(session.user.is_anonymous?"invité (sans compte)":"connecté"):"aucune (la traduction demandera de se connecter)"))}catch(e){add(false,"Session : "+e.message)}
+ const SRok=!!(window.SpeechRecognition||window.webkitSpeechRecognition);
+ add(SRok,"Dictée du navigateur : "+(SRok?"disponible (français, anglais, kiswahili)":"non disponible → transcription par le serveur"));
+ try{const st=await navigator.mediaDevices.getUserMedia({audio:true});st.getTracks().forEach(t=>t.stop());add(true,"Micro : autorisé")}catch(e){add(false,"Micro : refusé ou absent ("+(e.name||e.message)+")")}
+ try{const t=await withTimeout(tr("Bonjour "+Date.now(),"fr","en"),30000);add(true,"Traduction : OK → « "+String(t).slice(0,40)+" »")}catch(e){add(false,"Traduction : "+((e&&e.message)||e))}
+ try{await withTimeout(asr(wavB64(new Float32Array(8000),16000),"fr"),30000);add(true,"Transcription audio : serveur joignable")}catch(e){add(false,"Transcription audio : "+((e&&e.message)||e))}
+ add(("Notification"in window)&&Notification.permission==="granted","Notifications : "+(("Notification"in window)?Notification.permission:"non prises en charge"));
+ try{if("serviceWorker"in navigator&&"PushManager"in window){const reg=await navigator.serviceWorker.ready;const sub=await reg.pushManager.getSubscription();add(!!sub,"Alertes application fermée (push) : "+(sub?"activées":"non activées"))}else add(false,"Push : non pris en charge")}catch(e){add(false,"Push : "+e.message)}
+ await getIce();add(hasTurn,"Appels : "+(hasTurn?"serveur relais (TURN) disponible":"pas de serveur TURN, les appels en 4G peuvent échouer"));
+}
+$("diagbtn").onclick=runDiag;
 
 /* navigation */
 function go(t){
