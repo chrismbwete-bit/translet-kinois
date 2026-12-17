@@ -1,4 +1,4 @@
-// Service worker : notifications groupées dans la barre de notification (sans contenu de message)
+// Service worker : notifications groupées (messages) et appels entrants, même application fermée
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
@@ -17,11 +17,10 @@ self.addEventListener("push", (e) => {
 
     if (d.kind === "call") {
       return self.registration.showNotification("📞 Appel entrant", {
-        body: "Translet Kinois", tag: "tk-call", renotify: true, requireInteraction: true,
-        icon: "icon-192.png", badge: "badge-72.png", vibrate: [300, 150, 300, 150, 300],
+        body: "Touchez pour répondre", tag: "tk-call", renotify: true, requireInteraction: true,
+        icon: "icon-192.png", badge: "badge-72.png", vibrate: [400, 200, 400, 200, 400, 200, 400],
       });
     }
-    // Messages : UNE seule notification, qui compte les nouveaux messages
     const ex = await self.registration.getNotifications({ tag: "tk-msg" });
     const n = ex.length ? ((ex[0].data && ex[0].data.n) || 1) + 1 : 1;
     setBadge(n);
@@ -36,6 +35,9 @@ self.addEventListener("push", (e) => {
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   setBadge(0);
-  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true })
-    .then((l) => (l.length ? l[0].focus() : self.clients.openWindow("./"))));
+  e.waitUntil((async () => {
+    const l = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (l.length) { await l[0].focus(); l[0].postMessage({ type: "check-calls" }); }
+    else await self.clients.openWindow("./");
+  })());
 });
