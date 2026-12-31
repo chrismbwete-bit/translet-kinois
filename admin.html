@@ -30,7 +30,7 @@ h2{border-bottom:3px solid var(--rd);padding-bottom:4px}
 <div id="adm" class="hide">
  <div class="row sp"><h2 style="margin:6px 0">Translet Kinois · Admin</h2><div class="row"><span class="mu" id="who"></span><button id="rf">↻ Actualiser</button><button id="lo">Déconnexion</button></div></div>
  <div class="st"><div><b id="s1">–</b><span class="mu">Utilisateurs</span></div><div><b id="s2">–</b><span class="mu">En ligne</span></div><div><b id="s3">–</b><span class="mu">Bugs ouverts</span></div><div><b id="s4">–</b><span class="mu">Langues ajoutées</span></div></div>
- <div class="row tabs card" style="padding:8px"><button data-t="u" class="a">Utilisateurs</button><button data-t="b">Bugs</button><button data-t="l">Langues</button><button data-t="r">Signalements</button><button data-t="s">Shorts</button><button data-t="a">Admins</button></div>
+ <div class="row tabs card" style="padding:8px"><button data-t="u" class="a">Utilisateurs</button><button data-t="b">Bugs</button><button data-t="l">Langues</button><button data-t="r">Signalements</button><button data-t="s">Shorts</button><button data-t="d">Diagnostic</button><button data-t="a">Admins</button></div>
  <div class="card" id="t-u"><input id="uq" placeholder="Rechercher un utilisateur…" style="margin-bottom:6px"><div id="ul"></div></div>
  <div class="card hide" id="t-b"><select id="bf" style="margin-bottom:6px"><option value="open">Ouverts</option><option value="done">Résolus</option><option value="all">Tous</option></select><div id="bl"></div></div>
  <div class="card hide" id="t-l">
@@ -46,6 +46,12 @@ h2{border-bottom:3px solid var(--rd);padding-bottom:4px}
   <select id="sf" style="margin-bottom:6px"><option value="stars">Classement : plus d'étoiles</option><option value="recent">Plus récents</option></select>
   <div class="mu">Les shorts les plus étoilés sont en tête, pour choisir ceux à récompenser.</div>
   <div id="sl"></div>
+ </div>
+ <div class="card hide" id="t-d">
+  <b>Diagnostic du système</b>
+  <p class="mu">Teste la base, le stockage, la traduction, la transcription, les appels et les notifications. Le micro d'un utilisateur se vérifie avec ses signalements (onglet Bugs : les dernières erreurs techniques y sont jointes).</p>
+  <button class="p" id="dgb" style="width:100%">Lancer le diagnostic</button>
+  <div id="dgo" class="mu" style="white-space:pre-wrap;margin-top:8px"></div>
  </div>
  <div class="card hide" id="t-a">
   <b>Administrateurs</b>
@@ -112,7 +118,7 @@ function drawB(){
   const d=b.data,done=d.status==="done";
   const st=h("button",{textContent:done?"Rouvrir":"✓ Résolu"});st.onclick=async()=>{await sb.from("kv").upsert({collection:"bugs",id:b.id,data:{...d,status:done?"open":"done"}});load()};
   const x=h("button",{className:"d",textContent:"Supprimer"});x.onclick=()=>del("bugs",b.id,x);
-  box.append(h("div",{className:"it"},h("div",{className:"row sp"},h("span",{className:"mu",textContent:fmt(d.ts)+" · @"+(d.pseudo||"anonyme")}),h("span",{className:"tag",textContent:done?"résolu":"ouvert"})),h("div",{textContent:d.msg||"",style:"white-space:pre-wrap;margin:4px 0"}),h("div",{className:"mu",textContent:d.ua||""}),h("div",{className:"row",style:"margin-top:6px"},st,x)));
+  box.append(h("div",{className:"it"},h("div",{className:"row sp"},h("span",{className:"mu",textContent:fmt(d.ts)+" · @"+(d.pseudo||"anonyme")}),h("span",{className:"tag",textContent:done?"résolu":"ouvert"})),h("div",{textContent:d.msg||"",style:"white-space:pre-wrap;margin:4px 0"}),h("div",{className:"mu",textContent:d.ua||""}),h("div",{className:"mu",style:"white-space:pre-wrap",textContent:(d.errs||[]).join("\n")}),h("div",{className:"row",style:"margin-top:6px"},st,x)));
  }
  if(!box.children.length)box.append(h("div",{className:"mu",textContent:"Aucun bug dans cette vue."}));
 }
@@ -204,6 +210,35 @@ async function delUser(id,btn){
  }catch(e){alert("Suppression impossible : "+(e.message||e))}
  load();
 }
+function silentWav(){
+ const n=8000,h=new DataView(new ArrayBuffer(44)),w=(o,t)=>{for(let i=0;i<t.length;i++)h.setUint8(o+i,t.charCodeAt(i))};
+ w(0,"RIFF");h.setUint32(4,36+n*2,true);w(8,"WAVE");w(12,"fmt ");h.setUint32(16,16,true);h.setUint16(20,1,true);h.setUint16(22,1,true);h.setUint32(24,16000,true);h.setUint32(28,32000,true);h.setUint16(32,2,true);h.setUint16(34,16,true);w(36,"data");h.setUint32(40,n*2,true);
+ const b=new Uint8Array(44+n*2);b.set(new Uint8Array(h.buffer));let s="";for(let i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s);
+}
+async function api(path,body){
+ const{data:{session}}=await sb.auth.getSession();
+ const r=await fetch(path,{method:body?"POST":"GET",headers:{"content-type":"application/json",Authorization:"Bearer "+(session?session.access_token:"")},body:body?JSON.stringify(body):undefined});
+ let j={};try{j=await r.json()}catch(e){}return{r,j};
+}
+async function runDiag(){
+ const out=g("dgo"),L=[];const add=(ok,t)=>{L.push((ok===null?"ℹ️ ":ok?"✅ ":"❌ ")+t);out.textContent=L.join("\n")};
+ out.textContent="Diagnostic en cours…";
+ const why=(r,j)=>r.status===404?"fichier non déployé sur Vercel":(j.error||("erreur "+r.status));
+ for(const t of["kv","private_contacts","push_subs"]){
+  const{error}=await sb.from(t).select("*",{count:"exact",head:true});
+  const miss=error&&/schema cache|does not exist|PGRST205|42P01/i.test((error.message||"")+(error.code||""));
+  add(!miss,"Table "+t+" : "+(miss?"absente (exécutez le SQL correspondant)":"présente"));
+ }
+ {const{error}=await sb.storage.from("shorts").list("",{limit:1});add(!error,"Stockage vidéos (shorts) : "+(error?error.message+" (exécutez 7-shorts.sql)":"OK"))}
+ {const r=await sb.rpc("admin_list");add(!r.error,"Fonctions d'administration : "+(r.error?r.error.message+" (exécutez 4-admin.sql)":"OK"))}
+ {const r=await sb.rpc("admin_stats");if(r.error)add(false,"Statistiques : "+r.error.message+" (exécutez 11-diagnostic.sql)");else{const s=r.data;add(null,"Profils : "+s.profiles+" · utilisateurs avec alertes push : "+s.push+" · alertes e-mail : "+s.email+" · alertes SMS : "+s.sms)}}
+ try{const{r,j}=await api("/api/translate",{prompt:'Réponds uniquement par ce JSON : {"translation":"ok"}'});add(r.ok&&!j.error,"Traduction (/api/translate) : "+(r.ok&&!j.error?"OK → "+String(j.text||"").slice(0,60):why(r,j)))}catch(e){add(false,"Traduction (/api/translate) : "+e.message)}
+ try{const{r,j}=await api("/api/transcribe",{audio:silentWav(),mime:"audio/wav",prompt:"Transcris cet audio. S'il n'y a aucune parole, réponds par une chaîne vide."});add(r.ok&&!j.error,"Transcription (/api/transcribe) : "+(r.ok&&!j.error?"OK":why(r,j)))}catch(e){add(false,"Transcription (/api/transcribe) : "+e.message)}
+ try{const{r,j}=await api("/api/ice");const turn=JSON.stringify(j.iceServers||[]).includes("turn");add(r.ok&&turn,"Appels (/api/ice) : "+(!r.ok?why(r,j):turn?"serveur TURN configuré":"pas de TURN configuré, relais public de secours seulement (ajoutez METERED_* ou CF_TURN_*)"))}catch(e){add(false,"Appels (/api/ice) : "+e.message)}
+ try{const{r,j}=await api("/api/vapid");add(r.ok&&!!j.publicKey,"Notifications push (/api/vapid) : "+(r.ok&&j.publicKey?"clé prête":why(r,j)))}catch(e){add(false,"Notifications push (/api/vapid) : "+e.message)}
+ add(null,"Terminé.");
+}
+g("dgb").onclick=runDiag;
 async function loadAdmins(){
  const box=g("adl");box.textContent="";
  const{data,error}=await sb.rpc("admin_list");
@@ -227,7 +262,7 @@ g("npb").onclick=async()=>{
 };
 document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{
  document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("a",x===b));
- for(const t of["u","b","l","r","s","a"])g("t-"+t).classList.toggle("hide",t!==b.dataset.t);
+ for(const t of["u","b","l","r","s","d","a"])g("t-"+t).classList.toggle("hide",t!==b.dataset.t);
 });
 </script>
 </body>
